@@ -13,13 +13,11 @@ export function loadScript(url) {
   return cache[url];
 }
 loadScript._cache = {};
-export function loadScripts(urls, onProgress = () => {}, { sequential = false } = {}) {
-  let completed = 0;
-  const load = url => loadScript(url).then(() => onProgress(++completed, urls.length));
+export function loadScripts(urls, { sequential = false } = {}) {
   // Some browser libraries capture their dependencies when the script executes.
   return sequential
-    ? urls.reduce((previous, url) => previous.then(() => load(url)), Promise.resolve())
-    : Promise.all(urls.map(load));
+    ? urls.reduce((previous, url) => previous.then(() => loadScript(url)), Promise.resolve())
+    : Promise.all(urls.map(loadScript));
 }
 
 export function setToolStatus(prefix, message = '', { state = 'working', value = null, max = 1, retry = false } = {}) {

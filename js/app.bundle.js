@@ -5,12 +5,6 @@
   var __getOwnPropNames = Object.getOwnPropertyNames;
   var __getProtoOf = Object.getPrototypeOf;
   var __hasOwnProp = Object.prototype.hasOwnProperty;
-  var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
-    get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
-  }) : x)(function(x) {
-    if (typeof require !== "undefined") return require.apply(this, arguments);
-    throw Error('Dynamic require of "' + x + '" is not supported');
-  });
   var __esm = (fn, res, err) => function __init() {
     if (err) throw err[0];
     try {
@@ -19,7 +13,7 @@
       throw err = [e], e;
     }
   };
-  var __commonJS = (cb, mod) => function __require2() {
+  var __commonJS = (cb, mod) => function __require() {
     try {
       return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
     } catch (e) {
@@ -60,11 +54,8 @@
     });
     return cache[url];
   }
-  function loadScripts(urls, onProgress = () => {
-  }, { sequential = false } = {}) {
-    let completed = 0;
-    const load = (url) => loadScript(url).then(() => onProgress(++completed, urls.length));
-    return sequential ? urls.reduce((previous, url) => previous.then(() => load(url)), Promise.resolve()) : Promise.all(urls.map(load));
+  function loadScripts(urls, { sequential = false } = {}) {
+    return sequential ? urls.reduce((previous, url) => previous.then(() => loadScript(url)), Promise.resolve()) : Promise.all(urls.map(loadScript));
   }
   function setToolStatus(prefix, message = "", { state = "working", value = null, max = 1, retry = false } = {}) {
     const status = document.getElementById(`${prefix}Status`);
@@ -1960,321 +1951,89 @@ ${p}`).join("\n\n")], { type: "text/plain" });
   // js/speed.js
   var require_speed = __commonJS({
     "js/speed.js"() {
-      (async function() {
-        const { default: SpeedTest } = await import("https://cdn.jsdelivr.net/npm/@cloudflare/speedtest/+esm");
-        const canvas = document.getElementById("speedCanvas");
-        const ctx = canvas.getContext("2d");
-        const pEl = document.getElementById("speedPing");
-        const dEl = document.getElementById("speedDown");
-        const uEl = document.getElementById("speedUp");
-        const speedPhase = document.getElementById("speedPhase");
-        const runBtn = document.getElementById("speedRunBtn");
-        const noteEl = document.getElementById("speedNote");
-        const COL_DOWN = "#2374AB", COL_UP = "#2AA67A", COL_PING = "#D98E32";
-        pEl.style.color = COL_PING;
-        dEl.style.color = COL_DOWN;
-        uEl.style.color = COL_UP;
-        const PHASE_DURATION_MS = 1e4;
-        let colBorder, colMuted;
-        function cacheColors() {
-          const s = getComputedStyle(document.documentElement);
-          colBorder = s.getPropertyValue("--border").trim();
-          colMuted = s.getPropertyValue("--muted").trim();
+      var engineUrl = "https://cdn.jsdelivr.net/npm/@cloudflare/speedtest@1.17.0/+esm";
+      var measurementSteps = [
+        { type: "latency", numPackets: 20 },
+        { type: "download", bytes: 1e5, count: 9 },
+        { type: "download", bytes: 1e6, count: 8 },
+        { type: "download", bytes: 1e7, count: 6 },
+        { type: "download", bytes: 25e6, count: 4 },
+        { type: "download", bytes: 1e8, count: 3 },
+        { type: "download", bytes: 25e7, count: 2 },
+        { type: "upload", bytes: 1e5, count: 8 },
+        { type: "upload", bytes: 1e6, count: 6 },
+        { type: "upload", bytes: 1e7, count: 4 },
+        { type: "upload", bytes: 25e6, count: 4 },
+        { type: "upload", bytes: 5e7, count: 3 }
+      ];
+      var stages = [...document.querySelectorAll("[data-speed-stage]")];
+      var status = document.getElementById("speedPhase");
+      var runButton = document.getElementById("speedRunBtn");
+      var SpeedTest;
+      var importAttempts = 0;
+      function renderResults(results) {
+        const summary = results?.getSummary() ?? {};
+        for (const stage of stages) {
+          const type = stage.dataset.speedStage;
+          const value = summary[type];
+          stage.querySelector(".speed-stat-value").textContent = Number.isFinite(value) ? type === "latency" ? Math.round(value) + " ms" : (value / 1e6).toFixed(1) + " Mbps" : "\u2014";
         }
-        cacheColors();
-        new MutationObserver(cacheColors).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-        let downData = [], upData = [];
-        let testStart = 0, upStart = 0;
-        let downTarg = 0, downCur = 0, downVel = 0;
-        let upTarg = 0, upCur = 0, upVel = 0;
-        let testRunning = false;
-        let finishing = false;
-        let aborted = false;
-        let phase = "ping";
-        let cachedSize = null;
-        function ease(cur, targ, vel) {
-          vel = (vel + (targ - cur) * 0.14) * 0.72;
-          return [cur + vel, vel];
+        return summary;
+      }
+      function renderStages(activeType, summary) {
+        const activeIndex = stages.findIndex((stage) => stage.dataset.speedStage === activeType);
+        for (const [index, stage] of stages.entries()) {
+          if (index === activeIndex) stage.setAttribute("aria-current", "step");
+          else stage.removeAttribute("aria-current");
+          const passed = activeType === null || index < activeIndex;
+          stage.toggleAttribute("data-done", passed && Number.isFinite(summary[stage.dataset.speedStage]));
         }
-        function sizeCanvas() {
-          const dpr = window.devicePixelRatio || 1;
-          const rect = canvas.getBoundingClientRect();
-          if (!rect.width || !rect.height) return null;
-          if (cachedSize && cachedSize.w === rect.width && cachedSize.h === rect.height) return cachedSize;
-          canvas.width = rect.width * dpr;
-          canvas.height = rect.height * dpr;
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          cachedSize = { w: rect.width, h: rect.height };
-          return cachedSize;
-        }
-        function niceStep(range, target) {
-          if (range <= 0) return 1;
-          const rough = range / target;
-          const mag = Math.pow(10, Math.floor(Math.log10(rough)));
-          const n = rough / mag;
-          return (n <= 1.5 ? 1 : n <= 3 ? 2 : n <= 7 ? 5 : 10) * mag;
-        }
-        function draw() {
-          const sz = sizeCanvas();
-          if (!sz) return;
-          const { w, h } = sz;
-          const pad = { top: 12, right: 16, bottom: 28, left: 46 };
-          const pw = w - pad.left - pad.right;
-          const ph = h - pad.top - pad.bottom;
-          ctx.clearRect(0, 0, w, h);
-          const maxT = 10;
-          let maxSpeed = 10;
-          for (const p of downData) if (p.v > maxSpeed) maxSpeed = p.v;
-          for (const p of upData) if (p.v > maxSpeed) maxSpeed = p.v;
-          maxSpeed = Math.max(maxSpeed * 1.2, 10);
-          const yStep = niceStep(maxSpeed, 4);
-          const xStep = niceStep(maxT, 5);
-          ctx.font = `10px ${getComputedStyle(canvas).fontFamily}`;
-          ctx.fillStyle = colMuted;
-          ctx.textAlign = "right";
-          ctx.textBaseline = "middle";
-          for (let v = 0; v <= maxSpeed; v += yStep) {
-            const y = pad.top + ph - v / maxSpeed * ph;
-            ctx.strokeStyle = colBorder;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(pad.left, y);
-            ctx.lineTo(pad.left + pw, y);
-            ctx.stroke();
-            ctx.fillText(v === Math.round(v) ? "" + v : v.toFixed(1), pad.left - 6, y);
+      }
+      runButton.addEventListener("click", async () => {
+        runButton.disabled = true;
+        runButton.textContent = "Running\u2026";
+        status.textContent = "";
+        renderStages(null, renderResults());
+        try {
+          if (!SpeedTest) {
+            const attempt = importAttempts++;
+            const url = attempt ? engineUrl + "?retry=" + attempt : engineUrl;
+            ({ default: SpeedTest } = await import(url));
           }
-          ctx.textAlign = "center";
-          ctx.textBaseline = "top";
-          for (let t = 0; t <= maxT; t += xStep) {
-            const x = pad.left + t / maxT * pw;
-            ctx.strokeStyle = colBorder;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(x, pad.top);
-            ctx.lineTo(x, pad.top + ph);
-            ctx.stroke();
-            ctx.fillText(t + "s", x, pad.top + ph + 6);
-          }
-          function plotLine(data, color) {
-            if (data.length === 0) return;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.lineJoin = "round";
-            ctx.lineCap = "round";
-            ctx.beginPath();
-            for (let i = 0; i < data.length; i++) {
-              const x = pad.left + data[i].t / maxT * pw;
-              const y = pad.top + ph - data[i].v / maxSpeed * ph;
-              i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-            }
-            ctx.stroke();
-            const last = data[data.length - 1];
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            ctx.arc(pad.left + last.t / maxT * pw, pad.top + ph - last.v / maxSpeed * ph, 3.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          plotLine(downData, COL_DOWN);
-          plotLine(upData, COL_UP);
-        }
-        function tick() {
-          if (!testRunning) return;
-          [downCur, downVel] = ease(downCur, downTarg, downVel);
-          [upCur, upVel] = ease(upCur, upTarg, upVel);
-          const t = Math.min((performance.now() - testStart) / 1e3, 10);
-          const upT = upStart ? Math.min((performance.now() - upStart) / 1e3, 10) : 0;
-          if (finishing) {
-            upData.push({ t: upT, v: Math.max(0, upCur) });
-          } else if (phase === "down") {
-            downData.push({ t, v: Math.max(0, downCur) });
-          } else if (phase === "up") {
-            upData.push({ t: upT, v: Math.max(0, upCur) });
-          }
-          dEl.textContent = downCur > 0.05 || downTarg > 0.05 ? Math.max(0, downCur).toFixed(1) + " Mbps" : "\u2014";
-          uEl.textContent = upCur > 0.05 || upTarg > 0.05 ? Math.max(0, upCur).toFixed(1) + " Mbps" : "\u2014";
-          draw();
-          if (finishing) {
-            const dClose = Math.abs(downCur - downTarg) < 0.2;
-            const uClose = upTarg <= 0 || Math.abs(upCur - upTarg) < 0.2;
-            if (dClose && uClose) {
-              downCur = downTarg;
-              upCur = upTarg;
-              dEl.textContent = downTarg > 0 ? downTarg.toFixed(1) + " Mbps" : "\u2014";
-              uEl.textContent = upTarg > 0 ? upTarg.toFixed(1) + " Mbps" : "\u2014";
-              testRunning = false;
-              finishing = false;
-              speedPhase.textContent = "Test Complete";
-              runBtn.disabled = false;
-              runBtn.textContent = "Run Again";
-              draw();
-              return;
-            }
-          }
-          requestAnimationFrame(tick);
-        }
-        function resetAll() {
-          downData = [];
-          upData = [];
-          downTarg = downCur = downVel = 0;
-          upTarg = upCur = upVel = 0;
-          finishing = false;
-          upStart = 0;
-          phase = "ping";
-          testStart = performance.now();
-          pEl.textContent = "\u2014";
-          dEl.textContent = "\u2014";
-          uEl.textContent = "\u2014";
-          draw();
-        }
-        async function runTimedTransferTest(durationMs, chunkBytes, direction, onSpeedUpdate, concurrency = 6) {
-          let totalBytes = 0;
-          let stopped = false;
-          const start = performance.now();
-          let lastReportBytes = 0;
-          let lastReportTime = start;
-          const worker = async () => {
-            while (!stopped && !aborted) {
-              const remaining = durationMs - (performance.now() - start);
-              if (remaining <= 0) break;
-              const controller = new AbortController();
-              const timeout = setTimeout(() => controller.abort(), Math.min(remaining, 5e3));
-              try {
-                if (direction === "down") {
-                  const resp = await fetch(`https://speed.cloudflare.com/__down?bytes=${chunkBytes}`, {
-                    cache: "no-store",
-                    signal: controller.signal
-                  });
-                  const blob = await resp.blob();
-                  totalBytes += blob.size;
-                } else {
-                  await fetch("https://speed.cloudflare.com/__up", {
-                    method: "POST",
-                    body: new Blob([new Uint8Array(chunkBytes)]),
-                    cache: "no-store",
-                    signal: controller.signal
-                  });
-                  totalBytes += chunkBytes;
-                }
-              } catch (e) {
-                if (e.name !== "AbortError") break;
-              } finally {
-                clearTimeout(timeout);
-              }
-            }
+          const test = new SpeedTest({
+            autoStart: false,
+            measurements: measurementSteps,
+            measureDownloadLoadedLatency: false,
+            measureUploadLoadedLatency: false,
+            abortRequestDuration: 12e3,
+            abortTestDuration: 6e4,
+            logMeasurementApiUrl: null,
+            logAimApiUrl: null
+          });
+          let activeType;
+          test.onPhaseChange = ({ measurement }) => {
+            if (measurement.type === activeType) return;
+            activeType = measurement.type;
+            renderStages(activeType, renderResults(test.results));
           };
-          const workers = Array.from({ length: concurrency }, worker);
-          while (!stopped && !aborted && performance.now() - start < durationMs) {
-            await new Promise((r) => setTimeout(r, 250));
-            const now = performance.now();
-            const elapsed2 = (now - lastReportTime) / 1e3;
-            if (elapsed2 >= 0.5) {
-              onSpeedUpdate((totalBytes - lastReportBytes) * 8 / 1e6 / elapsed2);
-              lastReportBytes = totalBytes;
-              lastReportTime = now;
-            }
-          }
-          stopped = true;
-          await Promise.all(workers);
-          const elapsed = (performance.now() - start) / 1e3;
-          return elapsed > 0 ? totalBytes * 8 / 1e6 / elapsed : 0;
+          test.onResultsChange = () => renderResults(test.results);
+          test.onFinish = (results) => {
+            const summary = renderResults(results);
+            renderStages(null, summary);
+            const count2 = stages.filter((stage) => Number.isFinite(summary[stage.dataset.speedStage])).length;
+            status.textContent = count2 === stages.length ? "Test complete" : count2 ? "Partial results. Try again for all three measurements." : "Could not measure your connection. Try again.";
+            runButton.textContent = count2 === stages.length ? "Run Again" : "Try Again";
+            runButton.disabled = false;
+          };
+          test.play();
+        } catch (error2) {
+          console.error("Speed test failed to start", error2);
+          renderStages(null, {});
+          status.textContent = "Could not start the speed test. Try again.";
+          runButton.textContent = "Try Again";
+          runButton.disabled = false;
         }
-        const runDownloadTest = (durationMs, onSpeedUpdate) => runTimedTransferTest(durationMs, 1e7, "down", onSpeedUpdate, 6);
-        const runUploadTest = (durationMs, onSpeedUpdate) => runTimedTransferTest(durationMs, 1e6, "up", onSpeedUpdate, 4);
-        async function measurePingFallback() {
-          try {
-            const t0 = performance.now();
-            await fetch("https://cloudflare.com/cdn-cgi/trace", { mode: "no-cors", cache: "no-store" });
-            pEl.textContent = Math.round(performance.now() - t0) + " ms";
-          } catch (e) {
-            pEl.textContent = "\u2014";
-          }
-        }
-        async function measureLatency() {
-          pEl.textContent = "...";
-          await new Promise((resolve) => {
-            try {
-              const test = new SpeedTest({ measurements: [{ type: "latency", numPackets: 20 }] });
-              test.onFinish = (results) => {
-                const latency = results.getSummary().latency;
-                pEl.textContent = latency != null ? Math.round(latency) + " ms" : "\u2014";
-                resolve();
-              };
-              test.onError = () => {
-                measurePingFallback().then(resolve);
-              };
-            } catch (e) {
-              measurePingFallback().then(resolve);
-            }
-          });
-        }
-        async function runFullTest() {
-          speedPhase.textContent = "Testing Ping...";
-          await measureLatency();
-          if (aborted) return;
-          phase = "down";
-          testStart = performance.now();
-          speedPhase.textContent = "Testing Download...";
-          const downMbps = await runDownloadTest(PHASE_DURATION_MS, (speed) => {
-            downTarg = speed;
-          });
-          if (aborted) return;
-          downTarg = downMbps > 0 ? downMbps : 0;
-          if (!downData.length || downData[downData.length - 1].t < 10) {
-            downData.push({ t: 10, v: downTarg });
-          }
-          phase = "up";
-          upStart = performance.now();
-          speedPhase.textContent = "Testing Upload...";
-          const upMbps = await runUploadTest(PHASE_DURATION_MS, (speed) => {
-            upTarg = speed;
-          });
-          if (aborted) return;
-          upTarg = upMbps > 0 ? upMbps : 0;
-          finishing = true;
-          if (downTarg <= 0 && upTarg <= 0) {
-            noteEl.hidden = false;
-            noteEl.textContent = "Test unavailable. Check network restrictions.";
-          } else if (upTarg <= 0) {
-            noteEl.hidden = false;
-            noteEl.textContent = "Limited test \u2014 upload speed isn\u2019t measurable in this environment.";
-          }
-        }
-        runBtn.addEventListener("click", function() {
-          if (testRunning) {
-            aborted = true;
-            testRunning = false;
-            finishing = false;
-            this.textContent = "Start Test";
-            speedPhase.textContent = "Test Stopped";
-            return;
-          }
-          aborted = false;
-          this.textContent = "Stop";
-          testRunning = true;
-          resetAll();
-          noteEl.hidden = true;
-          speedPhase.textContent = "Testing Ping...";
-          requestAnimationFrame(tick);
-          runFullTest();
-        });
-        window.addEventListener("resize", () => {
-          cachedSize = null;
-          draw();
-        });
-        document.addEventListener("fullscreenchange", () => {
-          cachedSize = null;
-          draw();
-        });
-        requestAnimationFrame(() => draw());
-        if ("IntersectionObserver" in window) {
-          new IntersectionObserver((entries) => {
-            if (entries.some((e) => e.isIntersecting)) {
-              cachedSize = null;
-              draw();
-            }
-          }).observe(canvas);
-        }
-      })();
+      });
     }
   });
 
@@ -2999,21 +2758,14 @@ ${p}`).join("\n\n")], { type: "text/plain" });
     const tool = tabName === "mr" ? { key: "pdf", prefix: "mr", label: "PDF Tools", scripts: PDF_SCRIPTS, load: () => Promise.resolve().then(() => (init_pdf(), pdf_exports)) } : tabName === "files" ? { key: "converter", prefix: "cv", label: "File Tools", scripts: CONVERT_SCRIPTS, load: () => Promise.resolve().then(() => (init_converter(), converter_exports)) } : tabName === "epub" ? { key: "epub", prefix: "epub", label: "Reader", scripts: EPUB_SCRIPTS, sequential: true, load: () => Promise.resolve().then(() => (init_epub(), epub_exports)) } : null;
     if (tool) {
       if (!_tabLoads[tool.key]) {
-        let loading = true;
         setFileToolBusy(tool.prefix, true);
-        setToolStatus(tool.prefix, `Loading ${tool.label}\u2026`, { state: "loading", value: 0, max: tool.scripts.length });
-        _tabLoads[tool.key] = loadScripts(tool.scripts, (value, max) => {
-          if (loading) setToolStatus(tool.prefix, `Loading ${tool.label}\u2026 (${value}/${max})`, { state: "loading", value, max });
-        }, { sequential: tool.sequential }).then(() => {
+        setToolStatus(tool.prefix);
+        _tabLoads[tool.key] = loadScripts(tool.scripts, { sequential: tool.sequential }).then(() => {
           setupPdfWorker();
-          setToolStatus(tool.prefix, `Starting ${tool.label}\u2026`, { state: "loading" });
           return tool.load();
         }).then(() => {
-          loading = false;
           setFileToolBusy(tool.prefix, false);
-          setToolStatus(tool.prefix);
         }).catch((e) => {
-          loading = false;
           setFileToolBusy(tool.prefix, false, { disabled: true });
           setToolStatus(tool.prefix, `Could not load ${tool.label.toLowerCase()}. Check your connection and retry.`, { state: "error", retry: true });
           delete _tabLoads[tool.key];

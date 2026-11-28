@@ -15,7 +15,7 @@ try {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@100..900&amp;family=JetBrains+Mono:wght@100..800&amp;display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=speed-stages-1">
 </head>
 <body>
 <main class="page">
@@ -424,29 +424,28 @@ try {
 
   <section class="tab-panel" id="tab-speed" hidden>
     <div class="panel speed-panel">
-      <div class="speed-graph-wrap">
-        <canvas id="speedCanvas"></canvas>
-      </div>
-      <div class="speed-legend">
-        <span class="speed-legend-item"><span class="speed-legend-dot" style="background:#2374AB"></span>Download</span>
-        <span class="speed-legend-item"><span class="speed-legend-dot" style="background:#2AA67A"></span>Upload</span>
-      </div>
-
-      <div class="speed-stats">
-        <div class="speed-stat"><span class="speed-stat-label">Ping</span><span class="speed-stat-value" id="speedPing">&mdash;</span></div>
-        <div class="speed-stat"><span class="speed-stat-label">Download</span><span class="speed-stat-value" id="speedDown">&mdash;</span></div>
-        <div class="speed-stat"><span class="speed-stat-label">Upload</span><span class="speed-stat-value" id="speedUp">&mdash;</span></div>
-      </div>
-
-      <div class="speed-phase" id="speedPhase">Ready to Test</div>
-
+      <p class="speed-endpoint">Measured to Cloudflare</p>
+      <ol class="speed-stats" role="list" aria-label="Speed test stages">
+        <li class="speed-stat" data-speed-stage="latency">
+          <span class="speed-stat-label">Ping</span>
+          <span class="speed-stat-value" id="speedPing">&mdash;</span>
+        </li>
+        <li class="speed-stat" data-speed-stage="download">
+          <span class="speed-stat-label">Download</span>
+          <span class="speed-stat-value" id="speedDown">&mdash;</span>
+        </li>
+        <li class="speed-stat" data-speed-stage="upload">
+          <span class="speed-stat-label">Upload</span>
+          <span class="speed-stat-value" id="speedUp">&mdash;</span>
+        </li>
+      </ol>
+      <p class="speed-phase" id="speedPhase" role="status"></p>
       <button type="button" id="speedRunBtn" class="btn-speed">Start Test</button>
-      <p class="note" id="speedNote" hidden></p>
     </div>
   </section>
 
 </main>
 
-<script defer src="js/app.bundle.js?v=home-directory-3"></script>
+<script defer src="js/app.bundle.js?v=speed-stages-2"></script>
 </body>
 </html>

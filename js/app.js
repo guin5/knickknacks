@@ -44,21 +44,14 @@ function loadTabModule(tabName) {
         : null;
   if (tool) {
     if (!_tabLoads[tool.key]) {
-      let loading = true;
       setFileToolBusy(tool.prefix, true);
-      setToolStatus(tool.prefix, `Loading ${tool.label}…`, { state: 'loading', value: 0, max: tool.scripts.length });
-      _tabLoads[tool.key] = loadScripts(tool.scripts, (value, max) => {
-        if (loading) setToolStatus(tool.prefix, `Loading ${tool.label}… (${value}/${max})`, { state: 'loading', value, max });
-      }, { sequential: tool.sequential }).then(() => {
+      setToolStatus(tool.prefix);
+      _tabLoads[tool.key] = loadScripts(tool.scripts, { sequential: tool.sequential }).then(() => {
         setupPdfWorker();
-        setToolStatus(tool.prefix, `Starting ${tool.label}…`, { state: 'loading' });
         return tool.load();
       }).then(() => {
-        loading = false;
         setFileToolBusy(tool.prefix, false);
-        setToolStatus(tool.prefix);
       }).catch(e => {
-        loading = false;
         setFileToolBusy(tool.prefix, false, { disabled: true });
         setToolStatus(tool.prefix, `Could not load ${tool.label.toLowerCase()}. Check your connection and retry.`, { state: 'error', retry: true });
         delete _tabLoads[tool.key];
