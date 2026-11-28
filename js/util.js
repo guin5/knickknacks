@@ -1,4 +1,12 @@
 /* --- Shared Helpers --- */
+export const PDF_LIB_URL = 'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+export const PDF_JS_URL = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js';
+export const JSZIP_URL = './vendor/epub/jszip-3.10.1.min.js';
+
+export function configurePdfWorker() {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+}
+
 export function loadScript(url) {
   const cache = loadScript._cache;
   if (cache[url]) return cache[url];

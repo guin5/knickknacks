@@ -15,7 +15,7 @@ try {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@100..900&amp;family=JetBrains+Mono:wght@100..800&amp;display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=speed-stages-1">
+<link rel="stylesheet" href="style.css?v=words-focus-1">
 </head>
 <body>
 <main class="page">
@@ -168,9 +168,9 @@ try {
 
   <section class="tab-panel" id="tab-files" hidden>
     <div class="panel">
-      <div class="dropzone" id="cvDropzone" role="group" aria-labelledby="cvUploadTitle" aria-describedby="cvFormats cvMaxSize cvPrivacy" aria-busy="true">
+      <div class="dropzone" id="cvDropzone" role="group" aria-labelledby="cvUploadTitle" aria-describedby="cvFormats cvMaxSize cvPrivacy" aria-busy="false">
         <p class="dropzone-title" id="cvUploadTitle">Drag and drop a file here</p>
-        <button type="button" id="cvBrowseBtn" class="btn-browse" aria-describedby="cvFormats cvMaxSize cvPrivacy" disabled>Choose File</button>
+        <button type="button" id="cvBrowseBtn" class="btn-browse" aria-describedby="cvFormats cvMaxSize cvPrivacy">Choose File</button>
         <p class="upload-details">
           <span id="cvFormats">Images, PDFs &amp; Documents</span>
           <span class="upload-separator" aria-hidden="true">&middot;</span>
@@ -178,7 +178,7 @@ try {
           <span class="upload-separator" aria-hidden="true">&middot;</span>
           <span id="cvPrivacy">Processed Locally</span>
         </p>
-        <input type="file" id="cvFileInput" accept="image/*,.heic,.heif,.tif,.tiff,.pdf,.txt,.md,.html,.htm,.docx,.xlsx,.pptx" hidden disabled>
+        <input type="file" id="cvFileInput" accept="image/*,.heic,.heif,.tif,.tiff,.pdf,.txt,.md,.html,.htm,.docx,.xlsx,.pptx" hidden>
       </div>
       <div class="tool-status" id="cvStatus" role="status" aria-live="polite" hidden>
         <span class="tool-status-message" id="cvStatusMessage"></span>
@@ -446,6 +446,6 @@ try {
 
 </main>
 
-<script defer src="js/app.bundle.js?v=speed-stages-2"></script>
+<script defer src="js/app.bundle.js?v=fullscreen-escape-1"></script>
 </body>
 </html>

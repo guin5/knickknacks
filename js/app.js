@@ -4,50 +4,34 @@ import './timer.js';
 import './alarm.js';
 import './stopwatch.js';
 import './wordcount.js';
+import './converter.js';
 
 /* --- Lazy Script Loader --- */
-import { loadScripts, setToolStatus, setFileToolBusy } from './util.js';
+import { configurePdfWorker, JSZIP_URL, loadScripts, PDF_JS_URL, PDF_LIB_URL, setToolStatus, setFileToolBusy } from './util.js';
 
 const PDF_SCRIPTS = [
-  'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js',
+  PDF_LIB_URL,
   'https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js',
-  'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js',
-];
-const CONVERT_SCRIPTS = [
-  'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js',
-  'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js',
-  'https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js',
-  'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js',
-  'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
-  'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',
-  'https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js',
+  PDF_JS_URL,
 ];
 const EPUB_SCRIPTS = [
-  './vendor/epub/jszip-3.10.1.min.js',
+  JSZIP_URL,
   './vendor/epub/epubjs-0.3.93.min.js',
 ];
-
-function setupPdfWorker() {
-  if (typeof pdfjsLib !== 'undefined') {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
-  }
-}
 
 const _tabLoads = {};
 function loadTabModule(tabName) {
   const tool = tabName === 'mr'
     ? { key: 'pdf', prefix: 'mr', label: 'PDF Tools', scripts: PDF_SCRIPTS, load: () => import('./pdf.js') }
-    : tabName === 'files'
-      ? { key: 'converter', prefix: 'cv', label: 'File Tools', scripts: CONVERT_SCRIPTS, load: () => import('./converter.js') }
-      : tabName === 'epub'
-        ? { key: 'epub', prefix: 'epub', label: 'Reader', scripts: EPUB_SCRIPTS, sequential: true, load: () => import('./epub.js') }
-        : null;
+    : tabName === 'epub'
+      ? { key: 'epub', prefix: 'epub', label: 'Reader', scripts: EPUB_SCRIPTS, sequential: true, load: () => import('./epub.js') }
+      : null;
   if (tool) {
     if (!_tabLoads[tool.key]) {
       setFileToolBusy(tool.prefix, true);
       setToolStatus(tool.prefix);
       _tabLoads[tool.key] = loadScripts(tool.scripts, { sequential: tool.sequential }).then(() => {
-        setupPdfWorker();
+        if (tabName === 'mr') configurePdfWorker();
         return tool.load();
       }).then(() => {
         setFileToolBusy(tool.prefix, false);
@@ -67,7 +51,7 @@ function loadTabModule(tabName) {
   }
 }
 
-[['cv', 'files'], ['mr', 'mr'], ['epub', 'epub']].forEach(([prefix, tab]) => {
+[['mr', 'mr'], ['epub', 'epub']].forEach(([prefix, tab]) => {
   const drop = document.getElementById(`${prefix}Dropzone`);
   ['dragover', 'drop'].forEach(type => drop.addEventListener(type, e => {
     if (document.getElementById(`${prefix}FileInput`).disabled) e.preventDefault();
@@ -188,6 +172,15 @@ document.addEventListener('fullscreenchange', () => {
           if(btn) btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>';
       }
   });
+});
+
+// The browser handles Escape in native fullscreen. Expanded panels use their backdrop's close behavior.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.fullscreenElement) return;
+  const expanded = document.querySelector('.tab-panel.simple-mode:not([hidden])');
+  if (!expanded) return;
+  e.preventDefault();
+  expanded.click();
 });
 
 // Only an empty fullscreen backdrop dismisses the view; tool controls stay usable.

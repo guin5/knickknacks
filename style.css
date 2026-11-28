@@ -451,7 +451,7 @@
     position: relative;
     z-index: 2;
   }
-  .wc-textarea:focus { border-color: var(--accent); }
+  .wc-textarea:focus { border-color: color-mix(in srgb, var(--muted) 80%, var(--bg)); }
   .wc-textarea::placeholder { color: var(--ghost); }
   .wc-limits {
     display: flex;

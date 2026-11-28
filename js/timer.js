@@ -3,7 +3,7 @@ import { createFsTipController } from './util.js';
 
 /* --- TIMER --- */
 try { (function() {
-  let rem = 0, intv, running = false, alarmInterval = null, permissionRequested = false;
+  let remainingMs = 0, deadline = 0, tickTimeout, running = false, alarmInterval = null, permissionRequested = false;
   const btn = document.getElementById('timerToggle'), tH = document.getElementById('tH'), tM = document.getElementById('tM'), tS = document.getElementById('tS');
   const tabTimer = document.getElementById('tab-timer');
   const timerInputs = document.getElementById('timerInputs');
@@ -29,7 +29,10 @@ try { (function() {
 
   [tH, tM, tS].forEach(inp => {
       inp.addEventListener('blur', () => { if(!inp.value) inp.value = '00'; else inp.value = String(parseInt(inp.value)).padStart(2, '0'); });
-      inp.addEventListener('input', () => { if(inp.value.length > 2) inp.value = inp.value.slice(-2); });
+      inp.addEventListener('input', () => {
+          if (inp.value.length > 2) inp.value = inp.value.slice(-2);
+          remainingMs = 0;
+      });
       inp.addEventListener('keydown', e => { if(e.key === 'Enter') startTimer(); });
   });
 
@@ -41,25 +44,32 @@ try { (function() {
       syncFullscreenButton();
   }
 
-  function tk() { 
-      if(rem <= 0) { 
-          clearInterval(intv); running = false; setInputsReadonly(false);
-          btn.textContent = 'Stop Alarm';
-          tH.value = '00'; tM.value = '00'; tS.value = '00';
-          playBeep(); alarmInterval = setInterval(playBeep, 1200);
-          if ('Notification' in window && Notification.permission === 'granted') new Notification("Timer finished!");
-          syncFullscreenButton();
-          tipCtrl.hide();
-          return; 
-      } 
-      rem--; 
-      tH.value = String(Math.floor(rem/3600)).padStart(2,'0'); 
-      tM.value = String(Math.floor((rem%3600)/60)).padStart(2,'0'); 
-      tS.value = String(rem%60).padStart(2,'0');
+  function updateTimer() {
+      clearTimeout(tickTimeout);
+      remainingMs = Math.max(0, deadline - Date.now());
+      const seconds = Math.ceil(remainingMs / 1000);
+      tH.value = String(Math.floor(seconds / 3600)).padStart(2, '0');
+      tM.value = String(Math.floor((seconds % 3600) / 60)).padStart(2, '0');
+      tS.value = String(seconds % 60).padStart(2, '0');
+      if (remainingMs > 0) {
+          tickTimeout = setTimeout(updateTimer, remainingMs - (seconds - 1) * 1000);
+          return;
+      }
+
+      running = false;
+      setInputsReadonly(false);
+      btn.textContent = 'Stop Alarm';
+      syncFullscreenButton();
+      tipCtrl.hide();
+      playBeep();
+      alarmInterval = setInterval(playBeep, 1200);
+      if ('Notification' in window && Notification.permission === 'granted') new Notification("Timer finished!");
   }
 
   function pauseTimer() {
-      clearInterval(intv);
+      updateTimer();
+      if (!running) return;
+      clearTimeout(tickTimeout);
       btn.textContent = 'Resume';
       running = false;
       setInputsReadonly(false);
@@ -68,14 +78,18 @@ try { (function() {
   }
 
   function resumeTimer() {
-      if (rem === 0) rem = parseInt(tH.value||0)*3600 + parseInt(tM.value||0)*60 + parseInt(tS.value||0);
-      if (rem <= 0) return;
+      if (remainingMs === 0) {
+          const seconds = Number(tH.value) * 3600 + Number(tM.value) * 60 + Number(tS.value);
+          if (!Number.isFinite(seconds) || seconds <= 0) return;
+          remainingMs = seconds * 1000;
+      }
+      deadline = Date.now() + remainingMs;
       running = true;
       btn.textContent = 'Pause';
       setInputsReadonly(true);
-      intv = setInterval(tk, 1000);
       syncFullscreenButton();
       tipCtrl.show();
+      updateTimer();
   }
 
   function startTimer() {
@@ -87,9 +101,10 @@ try { (function() {
   }
 
   btn.addEventListener('click', startTimer);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && running) updateTimer(); });
   document.getElementById('timerReset').addEventListener('click', () => { 
-      clearInterval(intv); if(alarmInterval) clearInterval(alarmInterval); alarmInterval = null;
-      running = false; rem = 0; btn.textContent = 'Start'; setInputsReadonly(false);
+      clearTimeout(tickTimeout); if(alarmInterval) clearInterval(alarmInterval); alarmInterval = null;
+      running = false; remainingMs = 0; btn.textContent = 'Start'; setInputsReadonly(false);
       tH.value = '00'; tM.value = '00'; tS.value = '00';
       syncFullscreenButton();
       tipCtrl.hide();
