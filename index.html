@@ -3,11 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <script>
 try {
   const theme = localStorage.getItem('knickknacks-theme');
-  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  if (theme === 'light' || theme === 'dark') {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="color-scheme"]').content = theme;
+  }
 } catch (e) { /* Dark mode remains the default when storage is unavailable. */ }
 </script>
 <title>Knickknacks</title>
@@ -15,7 +18,7 @@ try {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@100..900&amp;family=JetBrains+Mono:wght@100..800&amp;display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=words-focus-1">
+<link rel="stylesheet" href="style.css?v=site-audit-1">
 </head>
 <body>
 <main class="page">
@@ -129,10 +132,10 @@ try {
   <section class="tab-panel" id="tab-units" hidden>
     <div class="uc-wrapper">
       <div class="palette">
-          <div class="input-wrap"><span class="measure" id="num-measure"></span><input type="text" id="num-in" placeholder="0" autocomplete="off"></div>
-          <div class="input-wrap"><span class="measure" id="src-measure"></span><span class="ghost" id="src-ghost"></span><input type="text" id="src-in" autocomplete="off" spellcheck="false"></div>
+          <div class="input-wrap"><span class="measure" id="num-measure"></span><label class="visually-hidden" for="num-in">Amount</label><input type="text" id="num-in" placeholder="0" autocomplete="off"></div>
+          <div class="input-wrap"><span class="measure" id="src-measure"></span><span class="ghost" id="src-ghost"></span><label class="visually-hidden" for="src-in">From unit</label><input type="text" id="src-in" autocomplete="off" spellcheck="false"></div>
           <div class="static-text">to</div>
-          <div class="input-wrap"><span class="measure" id="dest-measure"></span><span class="ghost" id="dest-ghost"></span><input type="text" id="dest-in" autocomplete="off" spellcheck="false"></div>
+          <div class="input-wrap"><span class="measure" id="dest-measure"></span><span class="ghost" id="dest-ghost"></span><label class="visually-hidden" for="dest-in">To unit</label><input type="text" id="dest-in" autocomplete="off" spellcheck="false"></div>
       </div>
       <div class="hint-text">Press Space to jump to next input</div>
       <div class="result-container" id="result-display"></div>
@@ -161,6 +164,7 @@ try {
       </div>
       <p class="note" id="mrError" role="alert" hidden></p>
       <div id="docList" class="doc-list" aria-label="PDFs to merge, in order. Expand a PDF to reorder or move its pages."></div>
+      <p class="visually-hidden" id="mrMoveStatus" role="status"></p>
       <p class="note" id="mrSizePreview" hidden></p>
       <button type="button" id="mrExportBtn" class="btn-primary is-empty" disabled>Merge &amp; Download</button>
     </div>
@@ -331,7 +335,7 @@ try {
     <div class="panel">
       <div class="wc-textarea-wrap">
         <div class="wc-highlight" id="wcHighlight" aria-hidden="true"></div>
-        <textarea id="wcInput" class="wc-textarea" placeholder="Type or paste your text here..." spellcheck="true"></textarea>
+        <label class="visually-hidden" for="wcInput">Text to count</label><textarea id="wcInput" class="wc-textarea" placeholder="Type or paste your text here..." spellcheck="true"></textarea>
       </div>
       <div class="wc-limits">
         <label class="wc-limit">Word Limit <input type="number" id="wcWordLimit" class="wc-limit-input" min="0" placeholder="—"></label>
@@ -374,7 +378,7 @@ try {
       </div>
       
       <div class="clock-edit-group" id="timerInputs" title="Click to enlarge">
-        <input type="number" id="tH" value="00" min="0" max="99">:<input type="number" id="tM" value="00" min="0" max="59">:<input type="number" id="tS" value="00" min="0" max="59">
+        <label class="visually-hidden" for="tH">Hours</label><input type="number" id="tH" value="00" min="0" max="99">:<label class="visually-hidden" for="tM">Minutes</label><input type="number" id="tM" value="00" min="0" max="59">:<label class="visually-hidden" for="tS">Seconds</label><input type="number" id="tS" value="00" min="0" max="59">
       </div>
       <p class="fs-tip" id="timerFsTip" hidden>Click time to expand</p>
       
@@ -394,8 +398,8 @@ try {
         </button>
       </div>
       <div class="clock-edit-group" id="alarmInputs">
-        <input type="number" id="aH" value="12" min="1" max="12">:<input type="number" id="aM" value="00" min="0" max="59">
-        <select id="aAmPm" class="ampm-select" style="appearance:none; background:transparent; border:none; color:inherit; font-family:inherit; font-weight: 500; margin-left:8px; cursor:pointer; outline:none;">
+        <label class="visually-hidden" for="aH">Hour</label><input type="number" id="aH" value="12" min="1" max="12">:<label class="visually-hidden" for="aM">Minute</label><input type="number" id="aM" value="00" min="0" max="59">
+        <label class="visually-hidden" for="aAmPm">AM or PM</label><select id="aAmPm" class="ampm-select" style="appearance:none; background:transparent; border:none; color:inherit; font-family:inherit; font-weight: 500; margin-left:8px; cursor:pointer;">
           <option value="AM">AM</option><option value="PM">PM</option>
         </select>
       </div>
@@ -446,6 +450,6 @@ try {
 
 </main>
 
-<script defer src="js/app.bundle.js?v=fullscreen-escape-1"></script>
+<script defer src="js/app.bundle.js?v=site-audit-1"></script>
 </body>
 </html>

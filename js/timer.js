@@ -33,7 +33,11 @@ try { (function() {
           if (inp.value.length > 2) inp.value = inp.value.slice(-2);
           remainingMs = 0;
       });
-      inp.addEventListener('keydown', e => { if(e.key === 'Enter') startTimer(); });
+      inp.addEventListener('keydown', e => {
+          if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          startTimer();
+      });
   });
 
   function setInputsReadonly(isRO) { tH.disabled = isRO; tM.disabled = isRO; tS.disabled = isRO; }

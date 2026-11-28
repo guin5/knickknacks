@@ -187,7 +187,7 @@ try { (function() {
   async function setFile(f) {
     const version = ++fileVersion;
     curr = f; sizes = {}; bmpCache = null; clearError();
-    acts.innerHTML = '';
+    acts.replaceChildren();
     setToolStatus('cv');
     if (!f) { info.hidden = true; setFileToolBusy('cv', false); return; }
     setFileToolBusy('cv', true);
@@ -256,7 +256,7 @@ try { (function() {
       if (e instanceof ConversionDependencyError) {
         setToolStatus('cv', e.message, { state: 'error', retry: true });
       } else {
-        acts.innerHTML = '';
+        acts.replaceChildren();
         curr = null;
         showError('Could not read this file: ' + (e.message || e));
       }

@@ -184,6 +184,8 @@
           let busy2 = false;
           const docList = document.getElementById("docList");
           const btn = document.getElementById("mrExportBtn");
+          const moveStatus = document.getElementById("mrMoveStatus");
+          let moveAnnouncement;
           const mrErr = document.getElementById("mrError");
           function showMrError(msg) {
             if (mrErr) {
@@ -208,27 +210,48 @@
           function isWindowIndex(i, n) {
             return n <= THUMB_WINDOW * 2 || i < THUMB_WINDOW || i >= n - THUMB_WINDOW;
           }
+          function moveButtons(label) {
+            return `<span class="pdf-move-controls">
+      <button type="button" class="pdf-move" data-action="move-earlier" aria-label="Move ${label} earlier" title="Move earlier">\u2191</button>
+      <button type="button" class="pdf-move" data-action="move-later" aria-label="Move ${label} later" title="Move later">\u2193</button>
+    </span>`;
+          }
           function makePageCard(page, windowed, loaded) {
             const card = document.createElement("div");
             card.className = "page-card";
             card.dataset.homeDoc = page.homeDocId;
             card.dataset.pageIdx = page.pageIdx;
             card.dataset.origNum = page.origNum;
+            const preview = document.createElement("div");
+            preview.className = "pdf-page-preview";
             if (windowed) {
               if (loaded) card.dataset.imgSrc = page.imgSrc;
               card.classList.add(loaded ? "has-thumb" : "page-loading");
-              card.innerHTML = `
+              preview.innerHTML = `
         ${loaded ? `<img src="${page.imgSrc}" alt="Page ${page.origNum}">` : '<img alt="Page ' + page.origNum + '">'}
         <span class="thumb-badge">p.${page.origNum}</span>
         <button type="button" class="thumb-remove" data-action="remove-page" aria-label="Remove page">&times;</button>`;
             } else {
               card.classList.add("page-placeholder");
-              card.innerHTML = `
+              preview.innerHTML = `
         <span class="page-ellipsis">&hellip;</span>
         <span class="thumb-badge">p.${page.origNum}</span>
         <button type="button" class="thumb-remove" data-action="remove-page" aria-label="Remove page">&times;</button>`;
             }
+            card.appendChild(preview);
+            card.insertAdjacentHTML("beforeend", moveButtons(`page ${page.origNum}`));
             return card;
+          }
+          function enablePageDrag(body) {
+            if (typeof Sortable === "undefined" || body._sortable) return;
+            body._sortable = new Sortable(body, {
+              group: "mr-pages",
+              draggable: ".page-card",
+              filter: "button",
+              preventOnFilter: false,
+              animation: 150,
+              onEnd: syncFromDOM
+            });
           }
           function renderDoc(doc) {
             const card = document.createElement("div");
@@ -237,15 +260,17 @@
             const head = document.createElement("div");
             head.className = "doc-header";
             head.innerHTML = `
-      <span class="doc-toggle" title="Expand / collapse" role="button" aria-label="Expand or collapse">${doc.expanded ? "\u25BE" : "\u25B8"}</span>
+      <button type="button" class="doc-toggle" aria-label="Pages" aria-expanded="${doc.expanded}" aria-controls="${doc.id}-pages" title="Expand or collapse pages">${doc.expanded ? "\u25BE" : "\u25B8"}</button>
       <span class="doc-handle" title="Drag to reorder PDF">&#8942;&#8942;</span>
       <span class="doc-info">
         <p class="doc-name">${escapeHtml(doc.name)}</p>
         <p class="doc-meta">${doc.pages.length} page${doc.pages.length !== 1 ? "s" : ""} &middot; ${formatBytes(doc.size)}</p>
       </span>
+      ${moveButtons("PDF")}
       <button type="button" class="icon-btn doc-remove" data-action="remove-doc" aria-label="Remove PDF" title="Remove PDF">&times;</button>`;
             const body = document.createElement("div");
             body.className = "pages";
+            body.id = `${doc.id}-pages`;
             body.hidden = !doc.expanded;
             const n = doc.pages.length;
             doc.pages.forEach((p, i) => {
@@ -256,9 +281,7 @@
             card.appendChild(body);
             head.querySelector(".doc-toggle").addEventListener("click", () => toggleDoc(card));
             docList.appendChild(card);
-            if (doc.expanded && typeof Sortable !== "undefined") {
-              body._sortable = new Sortable(body, { group: "mr-pages", draggable: ".page-card", animation: 150, onEnd: syncFromDOM });
-            }
+            if (doc.expanded) enablePageDrag(body);
             return card;
           }
           async function generateThumbs(card, doc) {
@@ -290,7 +313,7 @@
           }
           function setEmptyState() {
             if (!documents.length) {
-              docList.innerHTML = "";
+              docList.replaceChildren();
             }
           }
           function syncFromDOM() {
@@ -313,6 +336,10 @@
               next.push({ id, name: docMap[id].name, size: docMap[id].size, origCount: docMap[id].numPages, expanded: card.classList.contains("expanded"), pages });
             });
             documents = next;
+            const retainedDocs = new Set(documents.flatMap((doc) => [doc.id, ...doc.pages.map((page) => page.homeDocId)]));
+            for (const id of Object.keys(docMap)) {
+              if (!retainedDocs.has(id)) delete docMap[id];
+            }
             documents.forEach((d) => {
               const card = docList.querySelector(`.doc-card[data-doc-id="${d.id}"]`);
               if (card) {
@@ -322,6 +349,7 @@
             });
             syncControls();
             setEmptyState();
+            syncMoveButtons();
           }
           function toggleDoc(card) {
             const id = card.dataset.docId;
@@ -331,15 +359,59 @@
             card.classList.toggle("expanded", doc.expanded);
             const body = card.querySelector(".pages");
             body.hidden = !doc.expanded;
-            card.querySelector(".doc-toggle").textContent = doc.expanded ? "\u25BE" : "\u25B8";
+            const toggle = card.querySelector(".doc-toggle");
+            toggle.textContent = doc.expanded ? "\u25BE" : "\u25B8";
+            toggle.setAttribute("aria-expanded", String(doc.expanded));
             if (doc.expanded) {
-              if (!body._sortable && typeof Sortable !== "undefined") {
-                body._sortable = new Sortable(body, { group: "mr-pages", draggable: ".page-card", animation: 150, onEnd: syncFromDOM });
-              }
+              enablePageDrag(body);
             } else if (body._sortable) {
               body._sortable.destroy();
               body._sortable = null;
             }
+          }
+          function moveTarget(item, earlier) {
+            const sibling = earlier ? item.previousElementSibling : item.nextElementSibling;
+            if (sibling) return { container: item.parentElement, before: earlier ? sibling : sibling.nextElementSibling };
+            if (!item.classList.contains("page-card")) return null;
+            const doc = item.closest(".doc-card");
+            const destination = earlier ? doc.previousElementSibling : doc.nextElementSibling;
+            if (!destination) return null;
+            const container = destination.querySelector(".pages");
+            return {
+              container,
+              before: earlier ? container.lastElementChild : container.firstElementChild.nextElementSibling,
+              destination
+            };
+          }
+          function syncMoveButtons() {
+            docList.querySelectorAll(".pdf-move").forEach((control) => {
+              const item = control.closest(".page-card, .doc-card");
+              const earlier = control.dataset.action === "move-earlier";
+              control.setAttribute("aria-disabled", String(!moveTarget(item, earlier)));
+            });
+          }
+          function moveItem(control) {
+            const item = control.closest(".page-card, .doc-card");
+            const target = moveTarget(item, control.dataset.action === "move-earlier");
+            if (!target) return;
+            const { container, before, destination } = target;
+            if (destination && container.hidden) toggleDoc(destination);
+            const preservesFocus = typeof container.moveBefore === "function";
+            if (preservesFocus) container.moveBefore(item, before);
+            else container.insertBefore(item, before);
+            syncFromDOM();
+            updateSizePreview();
+            item.scrollIntoView({ block: "nearest", inline: "nearest" });
+            control.focus({ preventScroll: true });
+            const position = Array.from(container.children).indexOf(item) + 1;
+            const label = item.classList.contains("page-card") ? `Page ${item.dataset.origNum} of ${docMap[item.dataset.homeDoc].name}` : docMap[item.dataset.docId].name;
+            const destinationName = destination ? ` in ${docMap[destination.dataset.docId].name}` : "";
+            const announcement = `${label} moved to position ${position} of ${container.children.length}${destinationName}.`;
+            moveStatus.textContent = "";
+            clearTimeout(moveAnnouncement);
+            moveAnnouncement = setTimeout(() => {
+              moveStatus.textContent = announcement;
+            }, preservesFocus ? 0 : 500);
           }
           function updateSizePreview() {
             const el = document.getElementById("mrSizePreview");
@@ -356,23 +428,14 @@
           }
           docList.addEventListener("click", (e) => {
             const t = e.target.closest("[data-action]");
-            if (!t) return;
-            if (t.dataset.action === "remove-doc") {
-              const card = t.closest(".doc-card");
-              const id = card.dataset.docId;
-              card.remove();
-              delete docMap[id];
-              documents = documents.filter((d) => d.id !== id);
-              syncControls();
-              updateSizePreview();
-              setEmptyState();
+            if (!t || busy2) return;
+            if (t.classList.contains("pdf-move")) {
+              moveItem(t);
               return;
             }
-            if (t.dataset.action === "remove-page") {
-              t.closest(".page-card").remove();
-              syncFromDOM();
-              updateSizePreview();
-            }
+            t.closest(t.dataset.action === "remove-doc" ? ".doc-card" : ".page-card").remove();
+            syncFromDOM();
+            updateSizePreview();
           });
           wireDropzone(document.getElementById("mrDropzone"), document.getElementById("mrFileInput"), document.getElementById("mrBrowseBtn"), async (files) => {
             if (busy2) return;
@@ -409,6 +472,7 @@
                 completed++;
                 setToolStatus("mr", `Reading PDFs\u2026 (${completed}/${pdfFiles.length})`, { value: completed, max: pdfFiles.length });
               }
+              syncMoveButtons();
               updateSizePreview();
               if (added) setToolStatus("mr", `${added} PDF${added === 1 ? "" : "s"} Added${added < pdfFiles.length ? `; ${pdfFiles.length - added} Skipped` : ""}`, { state: "success" });
               else setToolStatus("mr");
@@ -807,12 +871,17 @@
       }
     }
   }
+  function createDisplayFailure() {
+    if (typeof Promise.withResolvers === "function") return Promise.withResolvers();
+    const deferred = {};
+    deferred.promise = new Promise((_, reject) => {
+      deferred.reject = reject;
+    });
+    return deferred;
+  }
   async function display(target) {
     const current = rendition;
-    let rejectDisplay;
-    const failed = new Promise((resolve, reject) => {
-      rejectDisplay = reject;
-    });
+    const { promise: failed, reject: rejectDisplay } = createDisplayFailure();
     current.on("displayError", rejectDisplay);
     try {
       const rendered = (async () => {
@@ -2114,7 +2183,9 @@
           remainingMs = 0;
         });
         inp.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") startTimer();
+          if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          startTimer();
         });
       });
       function setInputsReadonly(isRO) {
@@ -2334,7 +2405,7 @@
         laps = [];
         bTog.textContent = "Start";
         big.textContent = "00:00.00";
-        lst.innerHTML = "";
+        lst.replaceChildren();
         tipCtrl.hide();
       });
       big.addEventListener("click", (e) => {
@@ -2366,9 +2437,6 @@
   var wcReadTime = document.getElementById("wcReadTime");
   var wcWordLimit = document.getElementById("wcWordLimit");
   var wcCharLimit = document.getElementById("wcCharLimit");
-  function escapeHtml2(s) {
-    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  }
   function syncScroll() {
     highlight.scrollTop = input.scrollTop;
     highlight.scrollLeft = input.scrollLeft;
@@ -2393,9 +2461,11 @@
       }
     }
     if (splitIndex > 0 && splitIndex < text.length) {
-      highlight.innerHTML = "<mark>" + escapeHtml2(text.slice(0, splitIndex)) + "</mark>" + escapeHtml2(text.slice(splitIndex));
+      const mark = document.createElement("mark");
+      mark.textContent = text.slice(0, splitIndex);
+      highlight.replaceChildren(mark, text.slice(splitIndex));
     } else {
-      highlight.innerHTML = "";
+      highlight.replaceChildren();
     }
   }
   function count() {
@@ -2625,7 +2695,7 @@ ${p}`).join("\n\n")], { type: "text/plain" });
         sizes = {};
         bmpCache = null;
         clearError();
-        acts.innerHTML = "";
+        acts.replaceChildren();
         setToolStatus("cv");
         if (!f) {
           info.hidden = true;
@@ -2711,7 +2781,7 @@ ${p}`).join("\n\n")], { type: "text/plain" });
           if (e instanceof ConversionDependencyError) {
             setToolStatus("cv", e.message, { state: "error", retry: true });
           } else {
-            acts.innerHTML = "";
+            acts.replaceChildren();
             curr = null;
             showError2("Could not read this file: " + (e.message || e));
           }
@@ -2795,10 +2865,13 @@ ${p}`).join("\n\n")], { type: "text/plain" });
     document.querySelector(`#${prefix}Status .tool-retry`).addEventListener("click", () => loadTabModule(tab2));
   });
   var themeToggle = document.getElementById("theme-toggle");
+  var colorScheme = document.querySelector('meta[name="color-scheme"]');
   var sunIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>`;
   var moonIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>`;
   function setTheme(isLight) {
-    document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
+    const theme2 = isLight ? "light" : "dark";
+    document.documentElement.dataset.theme = theme2;
+    colorScheme.content = theme2;
     themeToggle.innerHTML = isLight ? moonIcon : sunIcon;
     themeToggle.setAttribute("aria-label", isLight ? "Switch to dark mode" : "Switch to light mode");
   }

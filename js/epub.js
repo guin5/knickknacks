@@ -370,11 +370,17 @@ function updateLocation(currentBook, currentLocation) {
   }
 }
 
+function createDisplayFailure() {
+  if (typeof Promise.withResolvers === 'function') return Promise.withResolvers();
+  const deferred = {};
+  deferred.promise = new Promise((_, reject) => { deferred.reject = reject; });
+  return deferred;
+}
+
 async function display(target) {
   const current = rendition;
   // EPUB.js emits displayError for chapter load errors without rejecting display().
-  let rejectDisplay;
-  const failed = new Promise((resolve, reject) => { rejectDisplay = reject; });
+  const { promise: failed, reject: rejectDisplay } = createDisplayFailure();
   current.on('displayError', rejectDisplay);
   try {
     const rendered = (async () => {

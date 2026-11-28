@@ -9,10 +9,6 @@ const wcReadTime = document.getElementById('wcReadTime');
 const wcWordLimit = document.getElementById('wcWordLimit');
 const wcCharLimit = document.getElementById('wcCharLimit');
 
-function escapeHtml(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 function syncScroll() {
   highlight.scrollTop = input.scrollTop;
   highlight.scrollLeft = input.scrollLeft;
@@ -34,9 +30,11 @@ function renderHighlight(text, wordLimit, charLimit) {
     }
   }
   if (splitIndex > 0 && splitIndex < text.length) {
-    highlight.innerHTML = '<mark>' + escapeHtml(text.slice(0, splitIndex)) + '</mark>' + escapeHtml(text.slice(splitIndex));
+    const mark = document.createElement('mark');
+    mark.textContent = text.slice(0, splitIndex);
+    highlight.replaceChildren(mark, text.slice(splitIndex));
   } else {
-    highlight.innerHTML = '';
+    highlight.replaceChildren();
   }
 }
 

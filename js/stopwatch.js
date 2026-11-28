@@ -14,7 +14,7 @@ try { (function() {
     else { st = Date.now()-el; intv=setInterval(tk, 47); run=true; bTog.textContent='Stop'; tipCtrl.show(); }
   });
   document.getElementById('swLap').addEventListener('click', () => { if(run){ laps.unshift(el); lst.innerHTML = laps.map((l,i) => `<div><span>Lap ${laps.length-i}</span><span>${fmt(l)}</span></div>`).join(''); } });
-  document.getElementById('swReset').addEventListener('click', () => { clearInterval(intv); run=false; el=0; laps=[]; bTog.textContent='Start'; big.textContent='00:00.00'; lst.innerHTML=''; tipCtrl.hide(); });
+  document.getElementById('swReset').addEventListener('click', () => { clearInterval(intv); run=false; el=0; laps=[]; bTog.textContent='Start'; big.textContent='00:00.00'; lst.replaceChildren(); tipCtrl.hide(); });
   big.addEventListener('click', (e) => {
     e.stopPropagation();
     if (document.fullscreenElement) return;
