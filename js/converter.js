@@ -165,8 +165,9 @@ try { (function() {
     const out = [];
     for (const s of slides) {
       const xml = await zip.files[s].async('string');
-      const runs = xml.match(/<a:t>([\s\S]*?)<\/a:t>/g) || [];
-      out.push(runs.map(x => x.replace(/<a:t>|<\/a:t>/g, '')).join(' ').trim());
+      const slide = new DOMParser().parseFromString(xml, 'application/xml');
+      const runs = slide.getElementsByTagNameNS('*','t');
+      out.push(Array.from(runs,node => node.textContent).join(' ').trim());
     }
     return out.map((t, i) => `## Slide ${i + 1}\n\n${t}`).join('\n\n');
   }
@@ -330,7 +331,7 @@ try { (function() {
       }
       if (version !== fileVersion) return;
       const targets = targetsFor(ext);
-      if (!targets.length) { showError('Unsupported file type' + (ext ? ` (.${ext})` : '') + '.'); return; }
+      if (!targets.length) { setToolStatus('cv'); showError('Unsupported file type' + (ext ? ` (.${ext})` : '') + '.'); return; }
       const controller = new AbortController();
       session = {file:f,ext,controller,signal:controller.signal,results:new Map(),pending:new Map(),errors:new Map()};
       acts.innerHTML = targets.map(({fmt,label}) =>

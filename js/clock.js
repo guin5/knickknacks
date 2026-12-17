@@ -13,14 +13,19 @@ try { (function() {
     {l:'London',t:'Europe/London'},
     {l:'Delhi',t:'Asia/Kolkata'},
     {l:'Tokyo',t:'Asia/Tokyo'}
-  ].map(zone => ({
-    ...zone,
-    minuteFormat: new Intl.DateTimeFormat('en-US', {...timeOptions, timeZone: zone.t}),
-    secondFormat: new Intl.DateTimeFormat('en-US', {...timeOptions, timeZone: zone.t, second:'2-digit'})
-  }));
-  const localFormat = new Intl.DateTimeFormat('en-US', {...timeOptions, second:'2-digit'});
-  const dateFormat = new Intl.DateTimeFormat('en-US', {weekday:'long',month:'long',day:'numeric',year:'numeric'});
-  const localZoneLabel = localFormat.resolvedOptions().timeZone.split('/').pop().replace(/_/g, ' ');
+  ];
+  let localFormat, dateFormat, localZoneLabel;
+
+  function initializeFormats() {
+    if (localFormat) return;
+    localFormat = new Intl.DateTimeFormat('en-US', {...timeOptions, second:'2-digit'});
+    dateFormat = new Intl.DateTimeFormat('en-US', {weekday:'long',month:'long',day:'numeric',year:'numeric'});
+    localZoneLabel = localFormat.resolvedOptions().timeZone.split('/').pop().replace(/_/g, ' ');
+    for (const zone of zones) {
+      zone.minuteFormat = new Intl.DateTimeFormat('en-US', {...timeOptions, timeZone: zone.t});
+      zone.secondFormat = new Intl.DateTimeFormat('en-US', {...timeOptions, timeZone: zone.t, second:'2-digit'});
+    }
+  }
   const tipCtrl = createFsTipController(document.getElementById('clockFsTip'));
 
   worldEl.innerHTML = zones.map((x,i) => `<div class="world-chip" data-idx="${i}" title="Click to enlarge"><span class="world-time"></span><span class="world-label">${x.l}</span></div>`).join('');
@@ -31,6 +36,7 @@ try { (function() {
   let active = false, tickInterval, lastMinute = -1;
 
   function tk() {
+    initializeFormats();
     const now = new Date();
     const [time, period] = (enlarged?.secondFormat || localFormat).format(now).split(/\s+/);
     timeNode.nodeValue = time;
