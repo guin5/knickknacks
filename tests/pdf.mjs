@@ -61,6 +61,10 @@ try {
   const middle = page.locator(`.page-card[data-home-doc="${aId}"][data-page-idx="29"]`);
   await middle.scrollIntoViewIfNeeded();
   await middle.locator('img').waitFor();
+  await transferred.scrollIntoViewIfNeeded();
+  await transferred.locator('img').waitFor();
+  // The middle preview is outside the viewport budget now, so its object URL and image are released.
+  await middle.locator('img').waitFor({ state: 'detached' });
   await page.waitForFunction(() => !!document.querySelector('.pages')._sortable);
   assert.match(await page.locator('#mrSizePreview').textContent(), /Original files/);
 
