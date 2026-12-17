@@ -86,6 +86,12 @@ window.addEventListener('storage', e => {
 
 /* --- Tab Management (with hash routing) --- */
 const tabButtons = document.querySelectorAll('.tab-btn');
+const allTools = document.getElementById('allTools');
+for (const button of tabButtons) allTools.add(new Option(button.textContent.trim(), button.dataset.tab));
+allTools.onchange = () => {
+  if (allTools.value) navigateToTab(allTools.value);
+  allTools.selectedIndex = 0;
+};
 const validTabs = ['home', 'units', 'files', 'words', ...Array.from(tabButtons).map(b => b.dataset.tab)];
 const DEFAULT_TAB = 'home';
 

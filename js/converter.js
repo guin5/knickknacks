@@ -16,7 +16,7 @@ async function loadConverterScript(url) {
 
 /* --- CONVERT FILES --- */
 try { (function() {
-  let curr = null, sizes = {}, bmpCache = null;
+  let curr = null, session;
   let fileVersion = 0;
   let videoJob, videoRetry;
   const info = document.getElementById('cvFileInfo'), acts = document.getElementById('cvActions'), err = document.getElementById('cvError');
@@ -45,51 +45,91 @@ try { (function() {
   }
 
   /* --- raster --- */
+  function checkPixels(w,h) {
+    if (w*h > MAX_RASTER_MP*1e6) throw new Error('Image exceeds the '+MAX_RASTER_MP+' MP limit.');
+  }
+  async function checkHeader(file) {
+    const v = new DataView(await file.slice(0,65536).arrayBuffer());
+    if (v.byteLength < 26) return;
+    const u = i => v.getUint8(i);
+    switch (v.getUint16(0)) {
+      case 0x8950: return checkPixels(v.getUint32(16),v.getUint32(20));
+      case 0x4749: return checkPixels(v.getUint16(6,true),v.getUint16(8,true));
+      case 0x424d: return checkPixels(v.getUint32(18,true),Math.abs(v.getInt32(22,true)));
+      case 0x5249:
+        if (v.byteLength >= 30 && v.getUint32(12) === 0x56503858)
+          checkPixels(1+(v.getUint32(24,true)&0xffffff),1+(v.getUint32(26,true)>>>8));
+        break;
+      case 0xffd8:
+        for (let i=2;i+9<v.byteLength && u(i)===255;) {
+          if ([192,193,194,195].includes(u(i+1))) return checkPixels(v.getUint16(i+5),v.getUint16(i+7));
+          if (u(i+1)===218) break;
+          i+=2+v.getUint16(i+2);
+        }
+    }
+  }
   async function getBitmap(f) {
-    if (bmpCache && bmpCache.file === f) return bmpCache.bmp;
     const ext = getExt(f.name); let blob = f;
     if (ext === 'heic' || ext === 'heif') {
-      await loadConverterScript('https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js');
+      await loadConverterScript('./vendor/heic2any.min.js');
       blob = [].concat(await heic2any({ blob: f, toType: 'image/png' }))[0];
     } else if (ext === 'tif' || ext === 'tiff') blob = await tiffToBlob(f);
+    await checkHeader(blob);
     const bmp = await createImageBitmap(blob);
-    if (curr === f) bmpCache = { file: f, bmp };
+    try { checkPixels(bmp.width,bmp.height); }
+    catch (error) { bmp.close(); throw error; }
     return bmp;
   }
   async function tiffToBlob(f) {
-    await loadConverterScript('https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js');
+    await loadConverterScript('./vendor/pako.min.js');
+    await loadConverterScript('./vendor/UTIF.js');
     const buf = new Uint8Array(await f.arrayBuffer()), ifds = UTIF.decode(buf);
+    checkPixels(ifds[0].t256?.[0], ifds[0].t257?.[0]);
     UTIF.decodeImage(buf, ifds[0]);
     const rgba = UTIF.toRGBA8(ifds[0]);
     const c = document.createElement('canvas'); c.width = ifds[0].width; c.height = ifds[0].height;
     const ctx = c.getContext('2d'), img = ctx.createImageData(c.width, c.height);
     img.data.set(rgba); ctx.putImageData(img, 0, 0);
-    return await new Promise(r => c.toBlob(r, 'image/png'));
+    try { return await new Promise(r => c.toBlob(r, 'image/png')); } finally { c.width = 0; }
   }
-  async function rasterTo(fmt, f) {
-    const bmp = await getBitmap(f), c = document.createElement('canvas');
+  async function rasterTo(fmt, bmp) {
+    const c = document.createElement('canvas');
     c.width = bmp.width; c.height = bmp.height;
     const ctx = c.getContext('2d');
     if (fmt === 'jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
     ctx.drawImage(bmp, 0, 0);
-    const blob = await new Promise(r => c.toBlob(r, 'image/' + fmt, 0.92));
-    if (!blob) throw new Error('This browser cannot encode ' + fmt.toUpperCase());
+    let blob;
+    try { blob = await new Promise(r => c.toBlob(r, 'image/' + fmt, 0.92)); } finally { c.width = 0; }
+    if (blob?.type !== 'image/' + fmt) throw new Error('This browser cannot encode ' + fmt.toUpperCase());
     return blob;
   }
 
   /* --- text / markup --- */
-  async function pdfPages(f) {
+  async function pdfPages(f, state) {
     await loadConverterScript(PDF_JS_URL);
     configurePdfWorker();
-    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise, pages = [];
-    for (let i = 1; i <= doc.numPages; i++) {
-      let p = ''; (await (await doc.getPage(i)).getTextContent()).items.forEach(it => p += (p && !p.endsWith(' ') ? ' ' : '') + it.str);
-      pages.push(p);
+    const data = new Uint8Array(await f.arrayBuffer());
+    state.signal.throwIfAborted();
+    const task = pdfjsLib.getDocument({data, isEvalSupported:false});
+    const close = () => task.destroy().catch(()=>{});
+    state.signal.addEventListener('abort',close,{once:true});
+    try {
+      const doc = await task.promise, pages = [];
+      for (let i=1; i<=doc.numPages; i++) {
+        state.signal.throwIfAborted();
+        const page = await doc.getPage(i);
+        const {items} = await page.getTextContent();
+        pages.push(items.map(it=>it.str+(it.hasEOL?'\n':' ')).join('').trim());
+        page.cleanup();
+      }
+      return pages;
+    } finally {
+      state.signal.removeEventListener('abort',close);
+      if (!state.signal.aborted) await close();
     }
-    return pages;
   }
   async function docxHtml(f) {
-    await loadConverterScript('https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js');
+    await loadConverterScript('./vendor/mammoth.browser.min.js');
     return (await mammoth.convertToHtml({ arrayBuffer: await f.arrayBuffer() })).value;
   }
   async function htmlOf(f, ext) {
@@ -98,15 +138,17 @@ try { (function() {
     throw new Error('Not an HTML source');
   }
   function stripHtml(html) {
-    const d = document.createElement('div'); d.innerHTML = html;
+    const template = document.createElement('template'); template.innerHTML = html;
+    const d = template.content;
     d.querySelectorAll('br').forEach(e => e.replaceWith('\n'));
     d.querySelectorAll('p,div,li,tr,h1,h2,h3,h4,h5,h6,section,article').forEach(e => { e.appendChild(document.createTextNode('\n')); });
     return (d.textContent || '').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n').trim();
   }
   let _td;
   async function toMd(html) {
-    if (!_td) { await loadConverterScript('https://cdn.jsdelivr.net/npm/turndown@7.2.0/dist/turndown.min.js'); _td = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-' }); }
-    return _td.turndown(html);
+    if (!_td) { await loadConverterScript('./vendor/turndown.js'); _td = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-' }); }
+    const template = document.createElement('template'); template.innerHTML = html;
+    return _td.turndown(template.content);
   }
   async function pptxText(f) {
     await loadConverterScript(JSZIP_URL);
@@ -121,75 +163,92 @@ try { (function() {
     }
     return out.map((t, i) => `## Slide ${i + 1}\n\n${t}`).join('\n\n');
   }
-  async function xlsxText(f, asCsv) {
-    await loadConverterScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
-    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }), out = [];
-    wb.SheetNames.forEach(n => {
-      out.push('# ' + n);
-      XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' })
-        .forEach(r => out.push(r.join(asCsv ? ',' : '\t')));
-    });
-    return out.join('\n');
+  async function spreadsheet(wb, fmt, sheet) {
+    const csv = name => XLSX.utils.sheet_to_csv(wb.Sheets[name]);
+    if (fmt === 'txt') return new Blob([wb.SheetNames.map(name =>
+      '# '+name+'\n'+XLSX.utils.sheet_to_csv(wb.Sheets[name],{FS:'\t'})).join('\n')],{type:'text/plain'});
+    if (sheet >= 0 || wb.SheetNames.length === 1)
+      return new Blob([csv(wb.SheetNames[Math.max(0,sheet)])],{type:'text/csv'});
+    await loadConverterScript(JSZIP_URL);
+    const zip = new JSZip();
+    wb.SheetNames.forEach((name,i)=>zip.file((i+1)+'-'+name.replace(/[\\/:*?"<>|]/g,'_')+'.csv',csv(name)));
+    return zip.generateAsync({type:'blob'});
   }
 
   async function textToPdf(text) {
-    await loadConverterScript(PDF_LIB_URL);
-    const doc = await PDFLib.PDFDocument.create(), font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
-    const size = 12, lineH = 16, margin = 40, maxW = 595 - margin * 2;
-    let page = doc.addPage([595, 842]), y = page.getHeight() - margin, line = '';
-    const newPage = () => { page = doc.addPage([595, 842]); y = page.getHeight() - margin; };
-    for (const w of text.split(/\s+/)) {
-      const test = line ? line + ' ' + w : w;
-      if (font.widthOfTextAtSize(test, size) > maxW) {
-        page.drawText(line, { x: margin, y, size, font, maxWidth: maxW, lineHeight: lineH });
-        y -= lineH; line = w;
-        if (y < margin) newPage();
-      } else line = test;
+    await Promise.all([PDF_LIB_URL,'./vendor/fontkit.umd.min.js','./vendor/noto.js'].map(loadConverterScript));
+    const doc = await PDFLib.PDFDocument.create();
+    doc.registerFontkit(fontkit);
+    const font = await doc.embedFont(window.notoData,{subset:true});
+    const supported = new Set(font.getCharacterSet()), widths = new Map();
+    let page, y=0;
+    function draw(line) {
+      if (y<40) { page=doc.addPage([595,842]); y=802; }
+      if (line) page.drawText(line,{x:40,y,size:12,font});
+      y-=16;
     }
-    if (line) page.drawText(line, { x: margin, y, size, font, maxWidth: maxW, lineHeight: lineH });
-    return new Blob([await doc.save()], { type: 'application/pdf' });
+    for (const paragraph of text.replace(/\r\n?/g,'\n').replace(/\t/g,'    ').split('\n')) {
+      let line='', width=0;
+      for (const ch of paragraph) {
+        if (!supported.has(ch.codePointAt(0))) throw new Error('PDF font does not support '+ch+' (U+'+ch.codePointAt(0).toString(16)+').');
+        if (!widths.has(ch)) widths.set(ch,font.widthOfTextAtSize(ch,12));
+        if (width+widths.get(ch)>515) {
+          const split=line.lastIndexOf(' ')+1 || line.length;
+          draw(line.slice(0,split));
+          line=line.slice(split);
+          width=font.widthOfTextAtSize(line,12);
+        }
+        line+=ch; width+=widths.get(ch);
+      }
+      draw(line);
+    }
+    return new Blob([await doc.save()],{type:'application/pdf'});
   }
 
-  /* --- per-format producers --- */
-  async function produceFromPdf(fmt, f) {
-    const pages = await pdfPages(f);
-    if (fmt === 'md') return new Blob([pages.map((p, i) => `## Page ${i + 1}\n\n${p}`).join('\n\n')], { type: 'text/markdown' });
-    if (fmt === 'txt') return new Blob([pages.map((p, i) => `Page ${i}\n${'-'.repeat(20)}\n${p}`).join('\n\n')], { type: 'text/plain' });
-    throw new Error('Unsupported conversion');
+  async function parse(state) {
+    const {file,ext,signal} = state;
+    if (RASTER.includes(ext)) {
+      const bitmap=await getBitmap(file);
+      if (signal.aborted) bitmap.close();
+      signal.throwIfAborted();
+      return state.bitmap=bitmap;
+    }
+    if (ext==='pdf') return pdfPages(file,state);
+    if (ext==='pptx') return pptxText(file);
+    if (ext==='xlsx') {
+      await loadConverterScript('./vendor/xlsx.full.min.js');
+      const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+      signal.throwIfAborted();
+      if (wb.SheetNames.length>1 && !state.select) {
+        const select=state.select=document.createElement('select');
+        select.setAttribute('aria-label','CSV sheets');
+        select.add(new Option('All sheets (ZIP)','-1'));
+        wb.SheetNames.forEach((name,i)=>select.add(new Option(name,i)));
+        select.onchange=()=>{
+          state.results.delete('csv');
+          acts.querySelector('[data-fmt=csv] span').textContent='';
+        };
+        acts.prepend(select);
+      }
+      return wb;
+    }
+    if (['html','htm','docx'].includes(ext)) return htmlOf(file,ext);
+    return file.text();
   }
-  async function produceFromText(fmt, f) {
-    if (fmt !== 'pdf') throw new Error('Unsupported conversion');
-    return textToPdf(await f.text());
+
+  async function produce(state,fmt) {
+    const {ext,signal}=state;
+    state.parsed ??= parse(state).catch(error=>{state.parsed=null; throw error;});
+    const data=await state.parsed;
+    signal.throwIfAborted();
+    if (RASTER.includes(ext)) return rasterTo(fmt,data);
+    if (ext==='xlsx') return spreadsheet(data,fmt,Number(state.select?.value ?? -1));
+    let text=data;
+    if (ext==='pdf') text=data.map((p,i)=> (fmt==='md'?'## Page '+(i+1)+'\n\n':'Page '+(i+1)+'\n--------------------\n')+p).join('\n\n');
+    if (['html','htm','docx'].includes(ext)) text=fmt==='md'?await toMd(data):stripHtml(data);
+    if (fmt==='pdf') return textToPdf(text);
+    return new Blob([text],{type:fmt==='md'?'text/markdown':'text/plain'});
   }
-  async function produceFromHtml(fmt, f, ext) {
-    const html = await htmlOf(f, ext);
-    if (fmt === 'txt') return new Blob([stripHtml(html)], { type: 'text/plain' });
-    if (fmt === 'md') return new Blob([await toMd(html)], { type: 'text/markdown' });
-    if (fmt === 'pdf') return textToPdf(stripHtml(html));
-    throw new Error('Unsupported conversion');
-  }
-  async function produceFromXlsx(fmt, f) {
-    if (fmt === 'csv') return new Blob([await xlsxText(f, true)], { type: 'text/csv' });
-    if (fmt === 'txt') return new Blob([await xlsxText(f, false)], { type: 'text/plain' });
-    throw new Error('Unsupported conversion');
-  }
-  async function produceFromPptx(fmt, f) {
-    const txt = await pptxText(f);
-    if (fmt === 'txt') return new Blob([txt], { type: 'text/plain' });
-    if (fmt === 'md') return new Blob([txt], { type: 'text/markdown' });
-    throw new Error('Unsupported conversion');
-  }
-  /* --- single entry point --- */
-  async function produce(fmt, f, ext) {
-    if (RASTER.includes(ext)) return rasterTo(fmt, f);
-    if (ext === 'pdf') return produceFromPdf(fmt, f);
-    if (ext === 'txt' || ext === 'md') return produceFromText(fmt, f);
-    if (ext === 'html' || ext === 'htm' || ext === 'docx') return produceFromHtml(fmt, f, ext);
-    if (ext === 'xlsx') return produceFromXlsx(fmt, f);
-    if (ext === 'pptx') return produceFromPptx(fmt, f);
-    throw new Error('Unsupported conversion');
-  }
-  const EXT = { jpeg: 'jpg', png: 'png', webp: 'webp', md: 'md', txt: 'txt', pdf: 'pdf', csv: 'csv' };
 
   async function downloadVideo(fmt) {
     if (!curr || videoJob) return;
@@ -237,7 +296,7 @@ try { (function() {
     videoJob?.abort();
     videoJob = null;
     videoRetry = null;
-    curr = f; sizes = {}; bmpCache = null; clearError();
+    session?.controller.abort(); session?.bitmap?.close(); session = null; curr = f; clearError();
     acts.replaceChildren();
     setToolStatus('cv');
     if (!f) { info.hidden = true; setFileToolBusy('cv', false); return; }
@@ -265,63 +324,61 @@ try { (function() {
       if (version !== fileVersion) return;
       const targets = targetsFor(ext);
       if (!targets.length) { showError('Unsupported file type' + (ext ? ` (.${ext})` : '') + '.'); return; }
-      if (RASTER.includes(ext)) {
-        const bmp = await getBitmap(f);
-        if (version !== fileVersion) return;
-        const px = bmp.width * bmp.height, maxPx = MAX_RASTER_MP * 1e6;
-        if (px > maxPx) {
-          const width = bmp.width, height = bmp.height;
-          bmp.close(); bmpCache = null; curr = null;
-          showError(`Image is ${width}×${height} (${(px / 1e6).toFixed(0)} MP) — the limit for this tool is ${MAX_RASTER_MP} MP. Try a smaller or lower-resolution image.`);
-          return;
-        }
-      }
-      let completed = 0, successful = 0, dependencyError;
-      acts.innerHTML = targets.map(t => `<button class="format-btn calcing" data-fmt="${t.fmt}" disabled>${t.label}<span class="fmt-size">…</span></button>`).join('');
-      setToolStatus('cv', `Preparing Formats… (0/${targets.length})`, { value: 0, max: targets.length });
-      await yieldToBrowser();
-      if (version !== fileVersion) return;
-      await Promise.all(targets.map(async t => {
-        const btn = acts.querySelector(`.format-btn[data-fmt="${t.fmt}"]`);
-        try {
-          const blob = await produce(t.fmt, f, ext);
-          if (version !== fileVersion) return;
-          sizes[t.fmt] = blob;
-          btn.querySelector('.fmt-size').textContent = ' · ' + formatBytes(blob.size);
-          successful++;
-        } catch (e) {
-          if (version !== fileVersion) return;
-          btn.querySelector('.fmt-size').textContent = ' · n/a';
-          btn.classList.add('failed');
-          btn.title = e.message || 'This format could not be prepared.';
-          if (e instanceof ConversionDependencyError) dependencyError = e;
-        } finally {
-          if (version === fileVersion) {
-            completed++;
-            btn.classList.remove('calcing');
-            setToolStatus('cv', `Preparing Formats… (${completed}/${targets.length})`, { value: completed, max: targets.length });
-          }
-        }
-      }));
-      if (version !== fileVersion) return;
-      acts.querySelectorAll('.format-btn:not(.failed)').forEach(btn => btn.disabled = false);
-      if (dependencyError) setToolStatus('cv', dependencyError.message, { state: 'error', retry: true });
-      else if (successful) setToolStatus('cv', targets.length === 1 ? 'Format Ready to Download' : `${successful} of ${targets.length} Formats Ready to Download`, { state: 'success' });
-      else { setToolStatus('cv'); showError('Could not prepare this file. Try another file or format.'); }
-    } catch (e) {
-      if (version !== fileVersion) return;
-      if (e instanceof ConversionDependencyError) {
-        setToolStatus('cv', e.message, { state: 'error', retry: true });
-      } else {
-        acts.replaceChildren();
-        curr = null;
-        showError('Could not read this file: ' + (e.message || e));
-      }
+      const controller = new AbortController();
+      session = {file:f,ext,controller,signal:controller.signal,results:new Map(),pending:new Map(),errors:new Map()};
+      acts.innerHTML = targets.map(({fmt,label}) =>
+        `<button class="format-btn" data-fmt="${fmt}">${ext==='docx'&&fmt==='pdf'?'PDF (text only)':label}<span class="fmt-size"></span></button>`).join('');
+      if (targets.length>1) acts.insertAdjacentHTML('beforeend','<button class="format-btn" data-all>Calculate all sizes</button>');
+      setToolStatus('cv');
+    } catch (error) {
+      if (version===fileVersion) { setToolStatus('cv'); showError(error.message); }
     } finally {
-      if (version === fileVersion) {
-        if (!err.hidden) setToolStatus('cv');
-        setFileToolBusy('cv', false);
+      if (version===fileVersion) setFileToolBusy('cv',false);
+    }
+  }
+
+  function update(state) {
+    if (state!==session) return;
+    const error=state.errors.values().next().value;
+    const count=state.pending.size;
+    const all=acts.querySelector('[data-all]');
+    if (all) all.disabled=!!count;
+    if (state.select) state.select.disabled=state.pending.has('csv');
+    if (error) setToolStatus('cv',error.message,{state:'error',retry:true});
+    else if (count) setToolStatus('cv','Converting…');
+    else setToolStatus('cv','Ready to download',{state:'success'});
+  }
+
+  async function request(state,fmt,download) {
+    if (state!==session) return;
+    const button=acts.querySelector('[data-fmt="'+fmt+'"]');
+    if (state.pending.has(fmt)) return;
+    state.errors.delete(fmt);
+    button.disabled=true;
+    state.pending.set(fmt,true);
+    update(state);
+    try {
+      let blob=state.results.get(fmt);
+      if (!blob) {
+        if (RASTER.includes(state.ext)) {
+          const previous=state.queue || Promise.resolve();
+          state.queue=previous.catch(()=>{}).then(()=>{state.signal.throwIfAborted();return produce(state,fmt);});
+          blob=await state.queue;
+        } else blob=await produce(state,fmt);
       }
+      if (state!==session) return;
+      state.results.set(fmt,blob);
+      button.querySelector('span').textContent=' · '+formatBytes(blob.size);
+      if (download) {
+        const suffix=blob.type==='application/zip'?'zip':fmt==='jpeg'?'jpg':fmt;
+        triggerDownload(blob,state.file.name.replace(/\.[^.]+$/,'')+'.'+suffix);
+      }
+    } catch (error) {
+      state.errors.set(fmt,{message:error.message || 'Conversion failed.',download});
+    } finally {
+      state.pending.delete(fmt);
+      button.disabled=false;
+      update(state);
     }
   }
 
@@ -331,7 +388,7 @@ try { (function() {
   document.getElementById('cvClearBtn').addEventListener('click', () => setFile(null));
   retry.addEventListener('click', () => {
     if (videoRetry) downloadVideo(videoRetry);
-    else if (curr) setFile(curr);
+    else if (session) for (const [fmt,error] of [...session.errors]) request(session,fmt,error.download);
   });
 
   acts.addEventListener('click', e => {
@@ -340,15 +397,11 @@ try { (function() {
       downloadVideo(videoButton.dataset.videoFormat);
       return;
     }
-    const btn = e.target.closest('.format-btn');
-    if (!btn || btn.disabled || !curr) return;
-    const fmt = btn.dataset.fmt, base = curr.name.replace(/\.[^.]+$/, '');
-    clearError();
-    try {
-      triggerDownload(sizes[fmt], `${base}.${EXT[fmt] || fmt}`);
-      if (retry.hidden) setToolStatus('cv', 'Download Started', { state: 'success' });
-    } catch (error) {
-      showError('Download error: ' + error.message);
-    }
+    if (!session) return;
+    const btn=e.target.closest('button');
+    if (!btn || btn.disabled) return;
+    if (btn.hasAttribute('data-all')) {
+      for (const target of targetsFor(session.ext)) request(session,target.fmt,false);
+    } else if (btn.dataset.fmt) request(session,btn.dataset.fmt,true);
   });
 })(); } catch (e) { console.error('Convert files failed to init', e); throw e; }

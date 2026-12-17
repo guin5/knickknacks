@@ -1,4 +1,4 @@
-const engineUrl = 'https://cdn.jsdelivr.net/npm/@cloudflare/speedtest@1.17.0/+esm';
+import { loadScript } from './util.js';
 const measurementSteps = [
   { type: 'latency', numPackets: 20 },
   { type: 'download', bytes: 1e5, count: 9 },
@@ -17,8 +17,8 @@ const measurementSteps = [
 const stages = [...document.querySelectorAll('[data-speed-stage]')];
 const status = document.getElementById('speedPhase');
 const runButton = document.getElementById('speedRunBtn');
-let SpeedTest;
-let importAttempts = 0;
+const mode = document.getElementById('speedMode');
+let current;
 
 function renderResults(results) {
   const summary = results?.getSummary() ?? {};
@@ -43,21 +43,31 @@ function renderStages(activeType, summary) {
 }
 
 runButton.addEventListener('click', async () => {
-  runButton.disabled = true;
-  runButton.textContent = 'Running…';
-  status.textContent = '';
+  if (current) {
+    current.stop('Stopped');
+    return;
+  }
+  runButton.textContent = 'Stop';
+  mode.disabled = true;
+  status.textContent = 'Loading…';
   renderStages(null, renderResults());
-
+  let test;
+  const job = current = { stop(message) {
+    if (current !== job) return;
+    current = null;
+    test?.pause();
+    renderStages(null,renderResults(test?.results));
+    status.textContent = message;
+    mode.disabled = false;
+    runButton.textContent = 'Try Again';
+  }};
   try {
-    if (!SpeedTest) {
-      const attempt = importAttempts++;
-      const url = attempt ? engineUrl + '?retry=' + attempt : engineUrl;
-      ({ default: SpeedTest } = await import(url));
-    }
-
-    const test = new SpeedTest({
+    await loadScript('./vendor/speed.js');
+    if (current !== job) return;
+    status.textContent = '';
+    test = new CloudflareTest.default({
       autoStart: false,
-      measurements: measurementSteps,
+      measurements: mode.value === 'full' ? measurementSteps : measurementSteps.filter(step => !step.bytes || step.bytes <= 1e6),
       measureDownloadLoadedLatency: false,
       measureUploadLoadedLatency: false,
       abortRequestDuration: 12000,
@@ -67,12 +77,15 @@ runButton.addEventListener('click', async () => {
     });
     let activeType;
     test.onPhaseChange = ({ measurement }) => {
-      if (measurement.type === activeType) return;
+      if (current !== job || measurement.type === activeType) return;
       activeType = measurement.type;
       renderStages(activeType, renderResults(test.results));
     };
-    test.onResultsChange = () => renderResults(test.results);
+    test.onResultsChange = () => current === job && renderResults(test.results);
+    test.onError = () => job.stop('Connection interrupted. Try again.');
     test.onFinish = results => {
+      if (current !== job) return;
+      current = null; mode.disabled = false;
       const summary = renderResults(results);
       renderStages(null, summary);
       const count = stages.filter(stage => Number.isFinite(summary[stage.dataset.speedStage])).length;
@@ -84,10 +97,6 @@ runButton.addEventListener('click', async () => {
     };
     test.play();
   } catch (error) {
-    console.error('Speed test failed to start', error);
-    renderStages(null, {});
-    status.textContent = 'Could not start the speed test. Try again.';
-    runButton.textContent = 'Try Again';
-    runButton.disabled = false;
+    job.stop('Could not start the speed test. Try again.');
   }
 });

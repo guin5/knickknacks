@@ -1,3 +1,14 @@
+@font-face{font-family:Inter;src:url(vendor/inter-latin-wght-normal.woff2);font-weight:100 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(vendor/jetbrains-mono-latin-wght-normal.woff2);font-weight:100 800;font-display:swap}
+@font-face{font-family:"Instrument Serif";src:url(vendor/instrument-serif-latin-400-normal.woff2);font-display:swap}
+@font-face{font-family:"Instrument Serif";src:url(vendor/instrument-serif-latin-400-italic.woff2);font-style:italic;font-display:swap}
+.home-group li { position:relative; }
+.home-group a::after { content:""; position:absolute; inset:0; }
+#allTools, #speedMode, #cvActions select { color:var(--text); background:var(--surface); border:1px solid var(--border); padding:6px; border-radius:6px; max-width:100%; }
+#allTools { display:none; width:86px; }
+@media(max-width:760px){ #allTools { display:block; } }
+.format-help { margin-top:12px; font-size:13px; color:var(--muted); line-height:1.6; }
+.format-help summary { cursor:pointer; }
   :root {
     color-scheme: dark;
     /* Dark Mode Palette (Default) */

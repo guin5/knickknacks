@@ -126,9 +126,9 @@ try { (function() {
   function updateDependencyStatus() {
     const messages = [];
     if (previewBlocked) messages.push('Page previews unavailable.');
-    else if (previewLoading) messages.push('Loading page previews…');
+    else if (previewLoading) messages.push('Loading page previewsâ€¦');
     if (dragFailed) messages.push('Drag reorder unavailable. Use the arrow buttons.');
-    else if (dragLoading) messages.push('Loading drag reorder…');
+    else if (dragLoading) messages.push('Loading drag reorderâ€¦');
     previewStatus.hidden = !messages.length || !totalPages();
     previewMessage.textContent = messages.join(' ');
     retryPreviews.hidden = !previewBlocked && !dragFailed;
@@ -316,7 +316,7 @@ try { (function() {
       }
       next.push({ ...previous.get(id), expanded: card.classList.contains('expanded'), pages });
       const meta = card.querySelector('.doc-meta');
-      meta.textContent = `${pages.length} page${pages.length !== 1 ? 's' : ''} · ${formatBytes(previous.get(id).size)}`;
+      meta.textContent = `${pages.length} page${pages.length !== 1 ? 's' : ''} Â· ${formatBytes(previous.get(id).size)}`;
     });
     documents = next;
     const retained = new Set(documents.flatMap(doc => doc.pages.map(page => page.homeDocId)));
@@ -431,7 +431,7 @@ try { (function() {
     const el = document.getElementById('mrSizePreview');
     el.hidden = !totalPages();
     el.textContent = `Original files: ${formatBytes(retainedBytes())}`;
-    if (outputBytes !== null) el.textContent += ` · Output: ${formatBytes(outputBytes)} (${outputBytes.toLocaleString()} bytes)`;
+    if (outputBytes !== null) el.textContent += ` Â· Output: ${formatBytes(outputBytes)} (${outputBytes.toLocaleString()} bytes)`;
   }
 
   docList.addEventListener('click', e => {
@@ -478,7 +478,7 @@ try { (function() {
     let completed = 0, added = 0;
     try {
       for (const file of pdfFiles) {
-        setToolStatus('mr', `Reading ${file.name}… (${completed + 1}/${pdfFiles.length})`, { value: completed, max: pdfFiles.length });
+        setToolStatus('mr', `Reading ${file.name}â€¦ (${completed + 1}/${pdfFiles.length})`, { value: completed, max: pdfFiles.length });
         await yieldToBrowser();
         try {
           if (retainedBytes() + file.size > MAX_MERGE_MB * 1024 * 1024) {
@@ -487,7 +487,7 @@ try { (function() {
           const srcPdf = await PDFLib.PDFDocument.load(await file.arrayBuffer());
           const numPages = srcPdf.getPageCount();
           if (!numPages || retainedPageCount() + numPages > MAX_PAGES) {
-            throw new Error(`Choose PDFs with a combined total of 1–${MAX_PAGES.toLocaleString()} pages.`);
+            throw new Error(`Choose PDFs with a combined total of 1â€“${MAX_PAGES.toLocaleString()} pages.`);
           }
           const id = 'd' + Math.random().toString(36).slice(2);
           sources[id] = { file, numPages, previewPromise: null, previewTask: null };
@@ -554,9 +554,9 @@ try { (function() {
     const checkCancelled = () => {
       if (job.cancelled) throw new DOMException('Merge cancelled', 'AbortError');
     };
-    const progress = completed => setToolStatus('mr', completed === null ? 'Preparing Download…' : `Merging Pages… (${completed}/${ordered.length})`, { value: completed, max: ordered.length });
+    const progress = completed => setToolStatus('mr', completed === null ? 'Preparing Downloadâ€¦' : `Merging Pagesâ€¦ (${completed}/${ordered.length})`, { value: completed, max: ordered.length });
     setBusy(true);
-    btn.textContent = 'Merging…';
+    btn.textContent = 'Mergingâ€¦';
     cancelButton.hidden = false;
     progress(0);
     try {
