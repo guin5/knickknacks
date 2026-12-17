@@ -77,7 +77,7 @@ try {
       <ul role="list">
         <li>
           <a href="#files">File Convert</a>
-          <p>Convert images, PDFs, and docs.</p>
+          <p>Convert images, videos, PDFs, and docs.</p>
         </li>
         <li>
           <a href="#mr">Merge / Reorder</a>
@@ -176,13 +176,13 @@ try {
         <p class="dropzone-title" id="cvUploadTitle">Drag and drop a file here</p>
         <button type="button" id="cvBrowseBtn" class="btn-browse" aria-describedby="cvFormats cvMaxSize cvPrivacy">Choose File</button>
         <p class="upload-details">
-          <span id="cvFormats">Images, PDFs &amp; Documents</span>
+          <span id="cvFormats">Images, Videos, PDFs &amp; Documents</span>
           <span class="upload-separator" aria-hidden="true">&middot;</span>
           <span id="cvMaxSize">Max <span class="upload-size">50 MB</span></span>
           <span class="upload-separator" aria-hidden="true">&middot;</span>
           <span id="cvPrivacy">Processed Locally</span>
         </p>
-        <input type="file" id="cvFileInput" accept="image/*,.heic,.heif,.tif,.tiff,.pdf,.txt,.md,.html,.htm,.docx,.xlsx,.pptx" hidden>
+        <input type="file" id="cvFileInput" accept="image/*,video/*,.heic,.heif,.tif,.tiff,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mpeg,.mpg,.pdf,.txt,.md,.html,.htm,.docx,.xlsx,.pptx" hidden>
       </div>
       <div class="tool-status" id="cvStatus" role="status" aria-live="polite" hidden>
         <span class="tool-status-message" id="cvStatusMessage"></span>
@@ -450,6 +450,6 @@ try {
 
 </main>
 
-<script defer src="js/app.bundle.js?v=site-audit-1"></script>
+<script defer src="js/app.bundle.js?v=video-convert-1"></script>
 </body>
 </html>

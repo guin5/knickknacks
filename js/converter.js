@@ -18,9 +18,16 @@ async function loadConverterScript(url) {
 try { (function() {
   let curr = null, sizes = {}, bmpCache = null;
   let fileVersion = 0;
+  let videoJob, videoRetry;
   const info = document.getElementById('cvFileInfo'), acts = document.getElementById('cvActions'), err = document.getElementById('cvError');
   const retry = document.querySelector('#cvStatus .tool-retry');
   const RASTER = ['png','jpg','jpeg','webp','bmp','gif','ico','tif','tiff','heic','heif'];
+  const VIDEO = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'mpeg', 'mpg'];
+  const videoTargets = [
+    { fmt: 'mp4', label: 'Convert to MP4' },
+    { fmt: 'webm', label: 'Convert to WebM' },
+    { fmt: 'mp3', label: 'Extract Audio (MP3)' },
+  ];
 
   function clearError() { err.hidden = true; }
   function showError(msg) { err.hidden = false; err.textContent = msg; }
@@ -184,8 +191,52 @@ try { (function() {
   }
   const EXT = { jpeg: 'jpg', png: 'png', webp: 'webp', md: 'md', txt: 'txt', pdf: 'pdf', csv: 'csv' };
 
+  async function downloadVideo(fmt) {
+    if (!curr || videoJob) return;
+    const job = new AbortController();
+    const file = curr;
+    const buttons = acts.querySelectorAll('button');
+    videoJob = job;
+    videoRetry = null;
+    clearError();
+    buttons.forEach(button => { button.disabled = true; });
+    setFileToolBusy('cv', true);
+    setToolStatus('cv', 'Loading Video Converter…');
+    let video;
+    try {
+      video = await import('./video.js');
+      const output = await video.convertVideo(file, fmt, {
+        signal: job.signal,
+        onReady: () => setToolStatus('cv', fmt === 'mp3' ? 'Extracting Audio…' : 'Converting Video…'),
+      });
+      if (job.signal.aborted) return;
+      const base = file.name.replace(/\.[^.]+$/, '');
+      const suffix = getExt(file.name) === fmt ? '-converted' : '';
+      triggerDownload(output, `${base}${suffix}.${fmt}`);
+      setToolStatus('cv', 'Download Started', { state: 'success' });
+    } catch (error) {
+      if (job.signal.aborted) return;
+      if (video && error instanceof video.VideoEngineLoadError) {
+        videoRetry = fmt;
+        setToolStatus('cv', error.message, { state: 'error', retry: true });
+      } else {
+        setToolStatus('cv');
+        showError(error.message || 'Could not process this video.');
+      }
+    } finally {
+      if (videoJob === job) {
+        videoJob = null;
+        buttons.forEach(button => { button.disabled = false; });
+        setFileToolBusy('cv', false);
+      }
+    }
+  }
+
   async function setFile(f) {
     const version = ++fileVersion;
+    videoJob?.abort();
+    videoJob = null;
+    videoRetry = null;
     curr = f; sizes = {}; bmpCache = null; clearError();
     acts.replaceChildren();
     setToolStatus('cv');
@@ -201,6 +252,12 @@ try { (function() {
       await yieldToBrowser();
       if (version !== fileVersion) return;
       let ext = getExt(f.name);
+      if (VIDEO.includes(ext) || f.type.startsWith('video/')) {
+        acts.innerHTML = videoTargets.map(({ fmt, label }) =>
+          `<button type="button" class="format-btn" data-video-format="${fmt}">${label}</button>`).join('');
+        setToolStatus('cv');
+        return;
+      }
       if (!targetsFor(ext).length) {
         const head = (await f.slice(0, 512).text()).trim().toLowerCase();
         if (/^<!doctype html|<html|<\?xml/.test(head)) ext = 'html';
@@ -272,9 +329,17 @@ try { (function() {
   const cvMaxEl = document.querySelector('#cvMaxSize .upload-size');
   if (cvMaxEl) cvMaxEl.textContent = `${MAX_CONVERT_MB} MB`;
   document.getElementById('cvClearBtn').addEventListener('click', () => setFile(null));
-  retry.addEventListener('click', () => { if (curr) setFile(curr); });
+  retry.addEventListener('click', () => {
+    if (videoRetry) downloadVideo(videoRetry);
+    else if (curr) setFile(curr);
+  });
 
   acts.addEventListener('click', e => {
+    const videoButton = e.target.closest('button[data-video-format]');
+    if (videoButton && !videoButton.disabled) {
+      downloadVideo(videoButton.dataset.videoFormat);
+      return;
+    }
     const btn = e.target.closest('.format-btn');
     if (!btn || btn.disabled || !curr) return;
     const fmt = btn.dataset.fmt, base = curr.name.replace(/\.[^.]+$/, '');

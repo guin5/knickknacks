@@ -1,3 +1,26 @@
+/*! @ffmpeg/ffmpeg
+MIT License
+
+Copyright (c) 2019 Jerome Wu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
 (() => {
   var __create = Object.create;
   var __defProp = Object.defineProperty;
@@ -19,6 +42,10 @@
     } catch (e) {
       throw mod = 0, e;
     }
+  };
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
   };
   var __copyProps = (to, from, except, desc) => {
     if (from && typeof from === "object" || typeof from === "function") {
@@ -168,6 +195,465 @@
       MAX_CONVERT_MB = 50;
       MAX_MERGE_MB = clamp(Math.round(RAM_GB * 25), 50, 200);
       MAX_RASTER_MP = clamp(Math.round(RAM_GB * 30), 25, 200);
+    }
+  });
+
+  // node_modules/@ffmpeg/ffmpeg/dist/esm/const.js
+  var CORE_VERSION, CORE_URL, FFMessageType;
+  var init_const = __esm({
+    "node_modules/@ffmpeg/ffmpeg/dist/esm/const.js"() {
+      CORE_VERSION = "0.12.9";
+      CORE_URL = `https://unpkg.com/@ffmpeg/core@${CORE_VERSION}/dist/umd/ffmpeg-core.js`;
+      (function(FFMessageType2) {
+        FFMessageType2["LOAD"] = "LOAD";
+        FFMessageType2["EXEC"] = "EXEC";
+        FFMessageType2["FFPROBE"] = "FFPROBE";
+        FFMessageType2["WRITE_FILE"] = "WRITE_FILE";
+        FFMessageType2["READ_FILE"] = "READ_FILE";
+        FFMessageType2["DELETE_FILE"] = "DELETE_FILE";
+        FFMessageType2["RENAME"] = "RENAME";
+        FFMessageType2["CREATE_DIR"] = "CREATE_DIR";
+        FFMessageType2["LIST_DIR"] = "LIST_DIR";
+        FFMessageType2["DELETE_DIR"] = "DELETE_DIR";
+        FFMessageType2["ERROR"] = "ERROR";
+        FFMessageType2["DOWNLOAD"] = "DOWNLOAD";
+        FFMessageType2["PROGRESS"] = "PROGRESS";
+        FFMessageType2["LOG"] = "LOG";
+        FFMessageType2["MOUNT"] = "MOUNT";
+        FFMessageType2["UNMOUNT"] = "UNMOUNT";
+      })(FFMessageType || (FFMessageType = {}));
+    }
+  });
+
+  // node_modules/@ffmpeg/ffmpeg/dist/esm/utils.js
+  var getMessageID;
+  var init_utils = __esm({
+    "node_modules/@ffmpeg/ffmpeg/dist/esm/utils.js"() {
+      getMessageID = /* @__PURE__ */ (() => {
+        let messageID = 0;
+        return () => messageID++;
+      })();
+    }
+  });
+
+  // node_modules/@ffmpeg/ffmpeg/dist/esm/errors.js
+  var ERROR_UNKNOWN_MESSAGE_TYPE, ERROR_NOT_LOADED, ERROR_TERMINATED, ERROR_IMPORT_FAILURE;
+  var init_errors = __esm({
+    "node_modules/@ffmpeg/ffmpeg/dist/esm/errors.js"() {
+      ERROR_UNKNOWN_MESSAGE_TYPE = new Error("unknown message type");
+      ERROR_NOT_LOADED = new Error("ffmpeg is not loaded, call `await ffmpeg.load()` first");
+      ERROR_TERMINATED = new Error("called FFmpeg.terminate()");
+      ERROR_IMPORT_FAILURE = new Error("failed to import ffmpeg-core.js");
+    }
+  });
+
+  // node_modules/@ffmpeg/ffmpeg/dist/esm/classes.js
+  var FFmpeg;
+  var init_classes = __esm({
+    "node_modules/@ffmpeg/ffmpeg/dist/esm/classes.js"() {
+      init_const();
+      init_utils();
+      init_errors();
+      FFmpeg = class {
+        #worker = null;
+        /**
+         * #resolves and #rejects tracks Promise resolves and rejects to
+         * be called when we receive message from web worker.
+         */
+        #resolves = {};
+        #rejects = {};
+        #logEventCallbacks = [];
+        #progressEventCallbacks = [];
+        loaded = false;
+        /**
+         * register worker message event handlers.
+         */
+        #registerHandlers = () => {
+          if (this.#worker) {
+            this.#worker.onmessage = ({ data: { id, type, data } }) => {
+              switch (type) {
+                case FFMessageType.LOAD:
+                  this.loaded = true;
+                  this.#resolves[id](data);
+                  break;
+                case FFMessageType.MOUNT:
+                case FFMessageType.UNMOUNT:
+                case FFMessageType.EXEC:
+                case FFMessageType.FFPROBE:
+                case FFMessageType.WRITE_FILE:
+                case FFMessageType.READ_FILE:
+                case FFMessageType.DELETE_FILE:
+                case FFMessageType.RENAME:
+                case FFMessageType.CREATE_DIR:
+                case FFMessageType.LIST_DIR:
+                case FFMessageType.DELETE_DIR:
+                  this.#resolves[id](data);
+                  break;
+                case FFMessageType.LOG:
+                  this.#logEventCallbacks.forEach((f) => f(data));
+                  break;
+                case FFMessageType.PROGRESS:
+                  this.#progressEventCallbacks.forEach((f) => f(data));
+                  break;
+                case FFMessageType.ERROR:
+                  this.#rejects[id](data);
+                  break;
+              }
+              delete this.#resolves[id];
+              delete this.#rejects[id];
+            };
+          }
+        };
+        /**
+         * Generic function to send messages to web worker.
+         */
+        #send = ({ type, data }, trans = [], signal) => {
+          if (!this.#worker) {
+            return Promise.reject(ERROR_NOT_LOADED);
+          }
+          return new Promise((resolve, reject) => {
+            const id = getMessageID();
+            this.#worker && this.#worker.postMessage({ id, type, data }, trans);
+            this.#resolves[id] = resolve;
+            this.#rejects[id] = reject;
+            signal?.addEventListener("abort", () => {
+              reject(new DOMException(`Message # ${id} was aborted`, "AbortError"));
+            }, { once: true });
+          });
+        };
+        on(event, callback) {
+          if (event === "log") {
+            this.#logEventCallbacks.push(callback);
+          } else if (event === "progress") {
+            this.#progressEventCallbacks.push(callback);
+          }
+        }
+        off(event, callback) {
+          if (event === "log") {
+            this.#logEventCallbacks = this.#logEventCallbacks.filter((f) => f !== callback);
+          } else if (event === "progress") {
+            this.#progressEventCallbacks = this.#progressEventCallbacks.filter((f) => f !== callback);
+          }
+        }
+        /**
+         * Loads ffmpeg-core inside web worker. It is required to call this method first
+         * as it initializes WebAssembly and other essential variables.
+         *
+         * @category FFmpeg
+         * @returns `true` if ffmpeg core is loaded for the first time.
+         */
+        load = ({ classWorkerURL, ...config } = {}, { signal } = {}) => {
+          if (!this.#worker) {
+            this.#worker = classWorkerURL ? new Worker(new URL(classWorkerURL, document.baseURI), {
+              type: "module"
+            }) : (
+              // We need to duplicated the code here to enable webpack
+              // to bundle worekr.js here.
+              new Worker(new URL("./worker.js", document.baseURI), {
+                type: "module"
+              })
+            );
+            this.#registerHandlers();
+          }
+          return this.#send({
+            type: FFMessageType.LOAD,
+            data: config
+          }, void 0, signal);
+        };
+        /**
+         * Execute ffmpeg command.
+         *
+         * @remarks
+         * To avoid common I/O issues, ["-nostdin", "-y"] are prepended to the args
+         * by default.
+         *
+         * @example
+         * ```ts
+         * const ffmpeg = new FFmpeg();
+         * await ffmpeg.load();
+         * await ffmpeg.writeFile("video.avi", ...);
+         * // ffmpeg -i video.avi video.mp4
+         * await ffmpeg.exec(["-i", "video.avi", "video.mp4"]);
+         * const data = ffmpeg.readFile("video.mp4");
+         * ```
+         *
+         * @returns `0` if no error, `!= 0` if timeout (1) or error.
+         * @category FFmpeg
+         */
+        exec = (args, timeout = -1, { signal } = {}) => this.#send({
+          type: FFMessageType.EXEC,
+          data: { args, timeout }
+        }, void 0, signal);
+        /**
+         * Execute ffprobe command.
+         *
+         * @example
+         * ```ts
+         * const ffmpeg = new FFmpeg();
+         * await ffmpeg.load();
+         * await ffmpeg.writeFile("video.avi", ...);
+         * // Getting duration of a video in seconds: ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 video.avi -o output.txt
+         * await ffmpeg.ffprobe(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "video.avi", "-o", "output.txt"]);
+         * const data = ffmpeg.readFile("output.txt");
+         * ```
+         *
+         * @returns `0` if no error, `!= 0` if timeout (1) or error.
+         * @category FFmpeg
+         */
+        ffprobe = (args, timeout = -1, { signal } = {}) => this.#send({
+          type: FFMessageType.FFPROBE,
+          data: { args, timeout }
+        }, void 0, signal);
+        /**
+         * Terminate all ongoing API calls and terminate web worker.
+         * `FFmpeg.load()` must be called again before calling any other APIs.
+         *
+         * @category FFmpeg
+         */
+        terminate = () => {
+          const ids = Object.keys(this.#rejects);
+          for (const id of ids) {
+            this.#rejects[id](ERROR_TERMINATED);
+            delete this.#rejects[id];
+            delete this.#resolves[id];
+          }
+          if (this.#worker) {
+            this.#worker.terminate();
+            this.#worker = null;
+            this.loaded = false;
+          }
+        };
+        /**
+         * Write data to ffmpeg.wasm.
+         *
+         * @example
+         * ```ts
+         * const ffmpeg = new FFmpeg();
+         * await ffmpeg.load();
+         * await ffmpeg.writeFile("video.avi", await fetchFile("../video.avi"));
+         * await ffmpeg.writeFile("text.txt", "hello world");
+         * ```
+         *
+         * @category File System
+         */
+        writeFile = (path, data, { signal } = {}) => {
+          const trans = [];
+          if (data instanceof Uint8Array) {
+            trans.push(data.buffer);
+          }
+          return this.#send({
+            type: FFMessageType.WRITE_FILE,
+            data: { path, data }
+          }, trans, signal);
+        };
+        mount = (fsType, options2, mountPoint) => {
+          const trans = [];
+          return this.#send({
+            type: FFMessageType.MOUNT,
+            data: { fsType, options: options2, mountPoint }
+          }, trans);
+        };
+        unmount = (mountPoint) => {
+          const trans = [];
+          return this.#send({
+            type: FFMessageType.UNMOUNT,
+            data: { mountPoint }
+          }, trans);
+        };
+        /**
+         * Read data from ffmpeg.wasm.
+         *
+         * @example
+         * ```ts
+         * const ffmpeg = new FFmpeg();
+         * await ffmpeg.load();
+         * const data = await ffmpeg.readFile("video.mp4");
+         * ```
+         *
+         * @category File System
+         */
+        readFile = (path, encoding = "binary", { signal } = {}) => this.#send({
+          type: FFMessageType.READ_FILE,
+          data: { path, encoding }
+        }, void 0, signal);
+        /**
+         * Delete a file.
+         *
+         * @category File System
+         */
+        deleteFile = (path, { signal } = {}) => this.#send({
+          type: FFMessageType.DELETE_FILE,
+          data: { path }
+        }, void 0, signal);
+        /**
+         * Rename a file or directory.
+         *
+         * @category File System
+         */
+        rename = (oldPath, newPath, { signal } = {}) => this.#send({
+          type: FFMessageType.RENAME,
+          data: { oldPath, newPath }
+        }, void 0, signal);
+        /**
+         * Create a directory.
+         *
+         * @category File System
+         */
+        createDir = (path, { signal } = {}) => this.#send({
+          type: FFMessageType.CREATE_DIR,
+          data: { path }
+        }, void 0, signal);
+        /**
+         * List directory contents.
+         *
+         * @category File System
+         */
+        listDir = (path, { signal } = {}) => this.#send({
+          type: FFMessageType.LIST_DIR,
+          data: { path }
+        }, void 0, signal);
+        /**
+         * Delete an empty directory.
+         *
+         * @category File System
+         */
+        deleteDir = (path, { signal } = {}) => this.#send({
+          type: FFMessageType.DELETE_DIR,
+          data: { path }
+        }, void 0, signal);
+      };
+    }
+  });
+
+  // node_modules/@ffmpeg/ffmpeg/dist/esm/types.js
+  var FFFSType;
+  var init_types = __esm({
+    "node_modules/@ffmpeg/ffmpeg/dist/esm/types.js"() {
+      (function(FFFSType2) {
+        FFFSType2["MEMFS"] = "MEMFS";
+        FFFSType2["NODEFS"] = "NODEFS";
+        FFFSType2["NODERAWFS"] = "NODERAWFS";
+        FFFSType2["IDBFS"] = "IDBFS";
+        FFFSType2["WORKERFS"] = "WORKERFS";
+        FFFSType2["PROXYFS"] = "PROXYFS";
+      })(FFFSType || (FFFSType = {}));
+    }
+  });
+
+  // node_modules/@ffmpeg/ffmpeg/dist/esm/index.js
+  var init_esm = __esm({
+    "node_modules/@ffmpeg/ffmpeg/dist/esm/index.js"() {
+      init_classes();
+      init_types();
+    }
+  });
+
+  // ffmpeg-worker:ffmpeg-worker-source
+  var ffmpeg_worker_source_default;
+  var init_ffmpeg_worker_source = __esm({
+    "ffmpeg-worker:ffmpeg-worker-source"() {
+      ffmpeg_worker_source_default = 'var u="0.12.9",R=`https://unpkg.com/@ffmpeg/core@${u}/dist/umd/ffmpeg-core.js`,s;(function(t){t.LOAD="LOAD",t.EXEC="EXEC",t.FFPROBE="FFPROBE",t.WRITE_FILE="WRITE_FILE",t.READ_FILE="READ_FILE",t.DELETE_FILE="DELETE_FILE",t.RENAME="RENAME",t.CREATE_DIR="CREATE_DIR",t.LIST_DIR="LIST_DIR",t.DELETE_DIR="DELETE_DIR",t.ERROR="ERROR",t.DOWNLOAD="DOWNLOAD",t.PROGRESS="PROGRESS",t.LOG="LOG",t.MOUNT="MOUNT",t.UNMOUNT="UNMOUNT"})(s||(s={}));var a=new Error("unknown message type"),f=new Error("ffmpeg is not loaded, call `await ffmpeg.load()` first"),F=new Error("called FFmpeg.terminate()"),O=new Error("failed to import ffmpeg-core.js");var r,l=async({coreURL:t,wasmURL:o,workerURL:e})=>{let n=!r;try{t||(t=R),importScripts(t)}catch{if((!t||t===R)&&(t=R.replace("/umd/","/esm/")),self.createFFmpegCore=(await import(t)).default,!self.createFFmpegCore)throw O}let E=t,c=o||t.replace(/.js$/g,".wasm"),m=e||t.replace(/.js$/g,".worker.js");return r=await self.createFFmpegCore({mainScriptUrlOrBlob:`${E}#${btoa(JSON.stringify({wasmURL:c,workerURL:m}))}`}),r.setLogger(i=>self.postMessage({type:s.LOG,data:i})),r.setProgress(i=>self.postMessage({type:s.PROGRESS,data:i})),n},D=({args:t,timeout:o=-1})=>{r.setTimeout(o),r.exec(...t);let e=r.ret;return r.reset(),e},I=({args:t,timeout:o=-1})=>{r.setTimeout(o),r.ffprobe(...t);let e=r.ret;return r.reset(),e},S=({path:t,data:o})=>(r.FS.writeFile(t,o),!0),p=({path:t,encoding:o})=>r.FS.readFile(t,{encoding:o}),L=({path:t})=>(r.FS.unlink(t),!0),A=({oldPath:t,newPath:o})=>(r.FS.rename(t,o),!0),N=({path:t})=>(r.FS.mkdir(t),!0),T=({path:t})=>{let o=r.FS.readdir(t),e=[];for(let n of o){let E=r.FS.stat(`${t}/${n}`),c=r.FS.isDir(E.mode);e.push({name:n,isDir:c})}return e},w=({path:t})=>(r.FS.rmdir(t),!0),k=({fsType:t,options:o,mountPoint:e})=>{let n=t,E=r.FS.filesystems[n];return E?(r.FS.mount(E,o,e),!0):!1},_=({mountPoint:t})=>(r.FS.unmount(t),!0);self.onmessage=async({data:{id:t,type:o,data:e}})=>{let n=[],E;try{if(o!==s.LOAD&&!r)throw f;switch(o){case s.LOAD:E=await l(e);break;case s.EXEC:E=D(e);break;case s.FFPROBE:E=I(e);break;case s.WRITE_FILE:E=S(e);break;case s.READ_FILE:E=p(e);break;case s.DELETE_FILE:E=L(e);break;case s.RENAME:E=A(e);break;case s.CREATE_DIR:E=N(e);break;case s.LIST_DIR:E=T(e);break;case s.DELETE_DIR:E=w(e);break;case s.MOUNT:E=k(e);break;case s.UNMOUNT:E=_(e);break;default:throw a}}catch(c){self.postMessage({id:t,type:s.ERROR,data:c.toString()});return}E instanceof Uint8Array&&n.push(E.buffer),self.postMessage({id:t,type:o,data:E},n)};\n';
+    }
+  });
+
+  // js/video.js
+  var video_exports = {};
+  __export(video_exports, {
+    VideoEngineLoadError: () => VideoEngineLoadError,
+    convertVideo: () => convertVideo
+  });
+  async function convertVideo(file, fmt, { signal, onReady }) {
+    const { type, args } = FORMATS[fmt];
+    const ffmpeg = new FFmpeg();
+    const workerURL = URL.createObjectURL(new Blob([ffmpeg_worker_source_default], { type: "text/javascript" }));
+    const stop = () => ffmpeg.terminate();
+    signal.addEventListener("abort", stop, { once: true });
+    let missingAudio = false;
+    if (fmt === "mp3") {
+      ffmpeg.on("log", ({ message }) => {
+        if (message.includes("Stream map '0:a:0' matches no streams")) missingAudio = true;
+      });
+    }
+    try {
+      signal.throwIfAborted();
+      try {
+        await ffmpeg.load({ classWorkerURL: workerURL, coreURL: CORE_URL2 }, { signal: AbortSignal.timeout(12e4) });
+      } catch (error2) {
+        signal.throwIfAborted();
+        throw new VideoEngineLoadError("Could not load the video converter. Check your connection and retry.", { cause: error2 });
+      }
+      onReady();
+      const input2 = new Uint8Array(await file.arrayBuffer());
+      signal.throwIfAborted();
+      await ffmpeg.writeFile("input", input2);
+      const outputPath = `output.${fmt}`;
+      const code = await ffmpeg.exec(["-nostdin", "-i", "input", ...args, outputPath]);
+      if (missingAudio) throw new Error("This video has no audio track to extract.");
+      if (code !== 0) throw new Error("Could not convert this video. The file may be damaged or use an unsupported codec.");
+      const output = await ffmpeg.readFile(outputPath);
+      if (!output.byteLength) throw new Error("The conversion produced an empty file.");
+      return new Blob([output], { type });
+    } finally {
+      signal.removeEventListener("abort", stop);
+      stop();
+      URL.revokeObjectURL(workerURL);
+    }
+  }
+  var CORE_URL2, VIDEO_STREAMS, FORMATS, VideoEngineLoadError;
+  var init_video = __esm({
+    "js/video.js"() {
+      init_esm();
+      init_ffmpeg_worker_source();
+      CORE_URL2 = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.js";
+      VIDEO_STREAMS = ["-map", "0:V:0", "-map", "0:a:0?"];
+      FORMATS = {
+        mp4: {
+          type: "video/mp4",
+          args: [
+            ...VIDEO_STREAMS,
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart"
+          ]
+        },
+        webm: {
+          type: "video/webm",
+          args: [
+            ...VIDEO_STREAMS,
+            "-c:v",
+            "libvpx",
+            "-deadline",
+            "realtime",
+            "-cpu-used",
+            "4",
+            "-crf",
+            "10",
+            "-b:v",
+            "2M",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "libopus"
+          ]
+        },
+        mp3: {
+          type: "audio/mpeg",
+          args: ["-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-q:a", "2", "-ac", "2"]
+        }
+      };
+      VideoEngineLoadError = class extends Error {
+      };
     }
   });
 
@@ -674,7 +1160,7 @@
       if (rendition?.manager) rendition.manager.ignore = false;
     }
     updateControls();
-    if (!value) flushReaderResize();
+    if (!value && !queuedPageTurns.length) flushReaderResize();
   }
   function focusViewport() {
     viewport.classList.add("programmatic-focus");
@@ -690,7 +1176,7 @@
   }
   function resetBook() {
     searchGeneration++;
-    currentFile = null;
+    chapterIndexes = /* @__PURE__ */ new Map();
     searchInput.value = "";
     searchResults.replaceChildren();
     searchStatus.textContent = "";
@@ -702,6 +1188,7 @@
     appearance.open = false;
     toolbar.classList.remove("is-hidden");
     pageSlide?.cancel();
+    queuedPageTurns.length = 0;
     const oldBook = book;
     book = null;
     rendition = null;
@@ -987,7 +1474,6 @@
       return;
     }
     resetBook();
-    currentFile = file;
     setBusy(true);
     setToolStatus("epub", `Opening ${file.name}\u2026`);
     try {
@@ -1045,6 +1531,7 @@
   async function navigate(action, { pageTurn = false } = {}) {
     if (busy || !rendition) return;
     showError();
+    pageSlide?.cancel();
     pageTurning = pageTurn;
     if (pageTurn) busy = true;
     else setBusy(true);
@@ -1055,11 +1542,7 @@
     } finally {
       pageTurning = false;
       setBusy(false);
-      if (queuedPageTurn) {
-        const direction = queuedPageTurn;
-        queuedPageTurn = 0;
-        turnPage(direction);
-      }
+      if (queuedPageTurns.length) turnPage(queuedPageTurns.shift());
     }
   }
   function handleKeydown(event) {
@@ -1101,7 +1584,7 @@
   }
   function turnPage(direction) {
     if (pageTurning) {
-      queuedPageTurn = direction;
+      queuedPageTurns.push(direction);
       return;
     }
     if (!rendition || busy) return;
@@ -1113,7 +1596,7 @@
       const previousOffset = container.scrollLeft;
       const previousView = current.views().first();
       await (forward ? current.next() : current.prev());
-      if (rendition !== current || reducedMotion.matches) return;
+      if (rendition !== current || reducedMotion.matches || queuedPageTurns.length) return;
       const nextView = current.views().first();
       const distance = previousView === nextView ? container.scrollLeft - previousOffset : direction * container.clientWidth;
       if (!distance || !nextView?.element) return;
@@ -1122,10 +1605,6 @@
         [{ transform: "translateX(" + distance + "px)" }, { transform: "translateX(0)" }],
         { duration: 390, easing: "cubic-bezier(.32, .1, .25, 1)" }
       );
-      try {
-        await pageSlide.finished;
-      } catch (e) {
-      }
     }, { pageTurn: true });
   }
   function handlePageClick(event) {
@@ -1378,7 +1857,7 @@
       else resizeAnchor = "";
     });
   }
-  var tab, dropzone, reader, viewport, error, chapters, fontFamily, theme, textWidth, widthOutput, alignment, close, layoutButton, appearance, searchToggle, searchPanel, searchForm, searchInput, searchStatus, searchResults, toolbar, contentsToggle, bookmarkButton, bookmarkNotice, bookmarkSection, bookmarkList, optionsTitle, layout, pageTurning, queuedPageTurn, hint, smaller, larger, fontOutput, progress, options, optionsClose, recents, recentList, FONT_KEY, FONT_FAMILY_KEY, THEME_KEY, WIDTH_KEY, reducedMotion, pageSlide, LAYOUT_KEY, ALIGNMENT_KEY, FONT_FAMILIES, PALETTES, MAX_EPUB_MB, book, rendition, location2, positionKey, busy, bookmarks, sessionBookmarks, sessionRemovedBookmarks, currentFile, searchGeneration, fontData, stableCfi, resizeAnchor, pendingResize, resizing, fontSize, lastWidth, lastHeight;
+  var tab, dropzone, reader, viewport, error, chapters, fontFamily, theme, textWidth, widthOutput, alignment, close, layoutButton, appearance, searchToggle, searchPanel, searchForm, searchInput, searchStatus, searchResults, toolbar, contentsToggle, bookmarkButton, bookmarkNotice, bookmarkSection, bookmarkList, optionsTitle, layout, pageTurning, queuedPageTurns, hint, smaller, larger, fontOutput, progress, options, optionsClose, recents, recentList, FONT_KEY, FONT_FAMILY_KEY, THEME_KEY, WIDTH_KEY, reducedMotion, pageSlide, LAYOUT_KEY, ALIGNMENT_KEY, FONT_FAMILIES, PALETTES, MAX_EPUB_MB, book, rendition, location2, positionKey, busy, bookmarks, sessionBookmarks, sessionRemovedBookmarks, chapterIndexes, searchGeneration, fontData, stableCfi, resizeAnchor, pendingResize, resizing, fontSize, lastWidth, lastHeight;
   var init_epub = __esm({
     "js/epub.js"() {
       init_util();
@@ -1412,7 +1891,7 @@
       optionsTitle = document.getElementById("epubOptionsTitle");
       layout = "scroll";
       pageTurning = false;
-      queuedPageTurn = 0;
+      queuedPageTurns = [];
       hint = document.getElementById("epubHint");
       smaller = document.getElementById("epubFontDown");
       larger = document.getElementById("epubFontUp");
@@ -1451,7 +1930,7 @@
       bookmarks = [];
       sessionBookmarks = /* @__PURE__ */ new Map();
       sessionRemovedBookmarks = /* @__PURE__ */ new Set();
-      currentFile = null;
+      chapterIndexes = /* @__PURE__ */ new Map();
       searchGeneration = 0;
       fontData = /* @__PURE__ */ new WeakMap();
       stableCfi = "";
@@ -1788,7 +2267,7 @@
       const catNames = { length: "length", mass: "weight", temp: "temperature", time: "time", currency: "currency", volume: "volume" };
       const unitDB = {
         meter: { cat: "length", factor: 1, names: ["m", "meter", "meters", "metre", "metres"], display: "meters" },
-        kilometer: { cat: "length", factor: 1e3, names: ["km", "kilometer", "kilometers", "k"], display: "kilometers" },
+        kilometer: { cat: "length", factor: 1e3, names: ["km", "kilometer", "kilometers"], display: "kilometers" },
         centimeter: { cat: "length", factor: 0.01, names: ["cm", "centimeter", "centimeters"], display: "centimeters" },
         millimeter: { cat: "length", factor: 1e-3, names: ["mm", "millimeter", "millimeters"], display: "millimeters" },
         mile: { cat: "length", factor: 1609.344, names: ["mi", "mile", "miles"], display: "miles" },
@@ -1803,8 +2282,8 @@
         liter: { cat: "volume", factor: 1, names: ["l", "liter", "liters", "litre", "litres"], display: "liters" },
         milliliter: { cat: "volume", factor: 1e-3, names: ["ml", "milliliter", "milliliters", "millilitre", "millilitres"], display: "milliliters" },
         gallon: { cat: "volume", factor: 3.78541, names: ["gal", "gallon", "gallons"], display: "gallons" },
-        celsius: { cat: "temp", names: ["c", "celsius"], display: "\xB0C" },
-        fahrenheit: { cat: "temp", names: ["f", "fahrenheit"], display: "\xB0F" },
+        celsius: { cat: "temp", names: ["c", "\xB0c", "celsius"], display: "\xB0C" },
+        fahrenheit: { cat: "temp", names: ["f", "\xB0f", "fahrenheit"], display: "\xB0F" },
         kelvin: { cat: "temp", names: ["k", "kelvin"], display: "K" },
         second: { cat: "time", factor: 1, names: ["s", "sec", "second", "seconds"], display: "seconds" },
         minute: { cat: "time", factor: 60, names: ["min", "minute", "minutes"], display: "minutes" },
@@ -1812,7 +2291,7 @@
         day: { cat: "time", factor: 86400, names: ["d", "day", "days"], display: "days" },
         usd: { cat: "currency", factor: 1, names: ["usd", "$", "dollar", "dollars", "us", "american", "america", "united states"], display: "USD" },
         eur: { cat: "currency", factor: 1.09, names: ["eur", "\u20AC", "euro", "euros", "eu", "european", "europe"], display: "EUR" },
-        gbp: { cat: "currency", factor: 1.34, names: ["gbp", "\xA3", "pound", "pounds", "uk", "british", "britain", "england", "english"], display: "GBP" }
+        gbp: { cat: "currency", factor: 1.34, names: ["gbp", "\xA3", "pound sterling", "pounds sterling", "uk", "british", "britain", "england", "english"], display: "GBP" }
       };
       const numIn = document.getElementById("num-in");
       const numMeasure = document.getElementById("num-measure");
@@ -1823,6 +2302,11 @@
       updateMeasure(numIn, numMeasure, null);
       updateUI(srcState);
       updateUI(destState);
+      numIn.setAttribute("aria-describedby", "unit-input-hint");
+      const hint2 = document.querySelector("#tab-units .hint-text");
+      hint2.id = "unit-input-hint";
+      hint2.textContent = "Space to jump \xB7 Decimal point, commas for thousands";
+      resultDisplay.setAttribute("aria-live", "polite");
       function findMatches(query) {
         if (!query) return [];
         let results = [];
@@ -1841,7 +2325,13 @@
         } else if (!typed && state === destState && srcState.acceptedUnit) {
           remainder = getDefaultDestAbbrev(srcState.acceptedUnit, unitDB[srcState.acceptedUnit].cat);
         }
-        state.ghost.innerHTML = !typed && !remainder ? `<span style="color: var(--border)">${placeholderText}</span>` : `<span style="color: var(--text)">${typed}</span><span style="color: var(--ghost)">${remainder}</span>`;
+        const typedSpan = document.createElement("span");
+        const remainderSpan = document.createElement("span");
+        typedSpan.style.color = typed || remainder ? "var(--text)" : "var(--border)";
+        typedSpan.textContent = typed || (!remainder ? placeholderText : "");
+        remainderSpan.style.color = "var(--ghost)";
+        remainderSpan.textContent = remainder;
+        state.ghost.replaceChildren(typedSpan, remainderSpan);
         updateMeasure(state.input, state.measure, typed + remainder || placeholderText);
       }
       function acceptCompletion(state, autoAdvanceTo) {
@@ -1911,8 +2401,15 @@
         calculate();
       }
       function handleUnitKeydown(e, state, nextEl, prevEl, isDest) {
-        if (e.key === "Tab" || e.key === "Enter" || e.key === " ") {
-          if (isDest && (e.key === "Enter" || e.key === "Tab")) {
+        if (e.key === "Tab") {
+          if (!e.shiftKey) {
+            acceptCompletion(state, null);
+            calculate();
+          }
+          return;
+        }
+        if (e.key === "Enter" || e.key === " ") {
+          if (isDest && e.key === "Enter") {
             e.preventDefault();
             acceptCompletion(state, nextEl);
             calculate();
@@ -1960,12 +2457,28 @@
         }
         return val * (src.factor / dest.factor);
       }
+      function parseAmount(text) {
+        const value = text.trim();
+        if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) return NaN;
+        return Number(value.replace(/,/g, ""));
+      }
+      function formatResult(value) {
+        const magnitude = Math.abs(value);
+        return magnitude > 0 && magnitude < 1e-6 || magnitude > 999999999 ? value.toExponential(4) : Number(value.toPrecision(8)).toString();
+      }
       function calculate() {
         resultDisplay.classList.remove("error", "preview", "show", "bounce");
-        const val = parseFloat(numIn.value);
+        const val = parseAmount(numIn.value);
         let srcUnitId = srcState.acceptedUnit;
         if (!srcUnitId && srcState.matches.length > 0) srcUnitId = srcState.matches[srcState.selectedIdx].unitId;
-        if (isNaN(val) || !srcUnitId) return;
+        if (!Number.isFinite(val)) {
+          if (numIn.value.trim()) {
+            resultDisplay.textContent = "Enter a valid number (e.g. 1,000.5).";
+            resultDisplay.classList.add("error", "show");
+          }
+          return;
+        }
+        if (!srcUnitId) return;
         let destUnitId = destState.acceptedUnit, isPreview = !srcState.acceptedUnit || !destState.acceptedUnit;
         if (!destUnitId) {
           if (destState.matches.length > 0) {
@@ -1977,14 +2490,14 @@
           } else return;
         }
         if (!destUnitId || unitDB[srcUnitId].cat !== unitDB[destUnitId].cat) return;
-        const outVal = doMath(val, srcUnitId, destUnitId), formatted = outVal < 1e-6 || outVal > 999999999 ? outVal.toExponential(4) : parseFloat(outVal.toPrecision(8)).toString();
-        resultDisplay.textContent = `${formatted} ${unitDB[destUnitId].display}`;
+        const outVal = doMath(val, srcUnitId, destUnitId), formatted = formatResult(outVal);
+        resultDisplay.textContent = `${formatted} ${unitDB[destUnitId].display}${unitDB[destUnitId].cat === "currency" ? " (estimate)" : ""}`;
         if (isPreview) resultDisplay.classList.add("preview");
         resultDisplay.classList.add("show");
       }
       function commitToHistory() {
-        const val = parseFloat(numIn.value);
-        if (isNaN(val) || !srcState.acceptedUnit || !destState.acceptedUnit) return;
+        const val = parseAmount(numIn.value);
+        if (!Number.isFinite(val) || !srcState.acceptedUnit || !destState.acceptedUnit) return;
         const src = unitDB[srcState.acceptedUnit], dest = unitDB[destState.acceptedUnit];
         if (src.cat !== dest.cat) {
           resultDisplay.classList.remove("preview");
@@ -1992,10 +2505,19 @@
           resultDisplay.classList.add("error", "show", "bounce");
           return;
         }
-        const outVal = doMath(val, srcState.acceptedUnit, destState.acceptedUnit), formatted = outVal < 1e-6 || outVal > 999999999 ? outVal.toExponential(4) : parseFloat(outVal.toPrecision(8)).toString();
+        const outVal = doMath(val, srcState.acceptedUnit, destState.acceptedUnit), formatted = formatResult(outVal);
         const item = document.createElement("div");
         item.className = "history-item";
-        item.innerHTML = `<span class="src-part">${numIn.value} ${srcState.input.value}</span><span class="equals">=</span><span class="dest-part">${formatted} ${destState.input.value}</span>`;
+        const srcPart = document.createElement("span");
+        srcPart.className = "src-part";
+        srcPart.textContent = `${numIn.value} ${srcState.input.value}`;
+        const equals = document.createElement("span");
+        equals.className = "equals";
+        equals.textContent = "=";
+        const destPart = document.createElement("span");
+        destPart.className = "dest-part";
+        destPart.textContent = `${formatted} ${destState.input.value}${dest.cat === "currency" ? " (estimate)" : ""}`;
+        item.append(srcPart, equals, destPart);
         historyContainer.prepend(item);
         numIn.value = "";
         srcState.input.value = "";
@@ -2016,8 +2538,10 @@
         }, 400);
       }
       numIn.addEventListener("input", () => {
-        let match = numIn.value.match(/^([-0-9.]+)([a-zA-Z$€£¥₹]+)$/);
-        if (match) {
+        const match = numIn.value.match(/^([+-]?[\d,.]+(?:e[+-]?\d+)?)\s*([a-zA-Z°$€£¥₹]+)$/);
+        if (match && Number.isFinite(parseAmount(match[1])) && findMatches(match[2]).length) {
+          srcState.acceptedUnit = null;
+          srcState.selectedIdx = 0;
           numIn.value = match[1];
           srcState.input.value = match[2];
           srcState.query = match[2];
@@ -2029,7 +2553,7 @@
         calculate();
       });
       numIn.addEventListener("keydown", (e) => {
-        if (e.key === "Tab" || e.key === "Enter" || e.key === " ") {
+        if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           if (numIn.value) srcState.input.focus();
         }
@@ -2049,42 +2573,63 @@
     (function() {
       const big = document.getElementById("clockBig");
       const zoneEl = document.getElementById("clockZone");
+      const dateEl = document.getElementById("clockDate");
       const worldEl = document.getElementById("clockWorld");
       const tabClock = document.getElementById("tab-clock");
-      const z = [{ l: "New York", t: "America/New_York" }, { l: "London", t: "Europe/London" }, { l: "Delhi", t: "Asia/Kolkata" }, { l: "Tokyo", t: "Asia/Tokyo" }];
-      let localZoneLabel = "";
-      try {
-        localZoneLabel = Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop().replace(/_/g, " ");
-      } catch (e) {
-      }
+      const timeOptions = { hour: "2-digit", minute: "2-digit", hour12: true };
+      const zones = [
+        { l: "New York", t: "America/New_York" },
+        { l: "London", t: "Europe/London" },
+        { l: "Delhi", t: "Asia/Kolkata" },
+        { l: "Tokyo", t: "Asia/Tokyo" }
+      ].map((zone) => ({
+        ...zone,
+        minuteFormat: new Intl.DateTimeFormat("en-US", { ...timeOptions, timeZone: zone.t }),
+        secondFormat: new Intl.DateTimeFormat("en-US", { ...timeOptions, timeZone: zone.t, second: "2-digit" })
+      }));
+      const localFormat = new Intl.DateTimeFormat("en-US", { ...timeOptions, second: "2-digit" });
+      const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+      const localZoneLabel = localFormat.resolvedOptions().timeZone.split("/").pop().replace(/_/g, " ");
       const tipCtrl = createFsTipController(document.getElementById("clockFsTip"));
+      worldEl.innerHTML = zones.map((x, i) => `<div class="world-chip" data-idx="${i}" title="Click to enlarge"><span class="world-time"></span><span class="world-label">${x.l}</span></div>`).join("");
+      const worldTimes = worldEl.querySelectorAll(".world-time");
+      const timeNode = big.firstChild;
+      const ampmEl = big.querySelector(".ampm");
       let enlarged = null;
+      let active = false, tickInterval, lastMinute = -1;
       function tk() {
-        const d = /* @__PURE__ */ new Date();
-        if (enlarged) {
-          const parts = d.toLocaleTimeString("en-US", { timeZone: enlarged.t, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true }).split(" ");
-          big.innerHTML = parts[0] + '<span class="ampm">' + (parts[1] || "") + "</span>";
-          zoneEl.textContent = enlarged.l;
-        } else {
-          const h = d.getHours();
-          big.innerHTML = String(h % 12 || 12).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") + ":" + String(d.getSeconds()).padStart(2, "0") + '<span class="ampm">' + (h >= 12 ? "PM" : "AM") + "</span>";
-          zoneEl.textContent = localZoneLabel;
-        }
-        document.getElementById("clockDate").textContent = d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-        worldEl.innerHTML = z.map((x, i) => `<div class="world-chip" data-idx="${i}" title="Click to enlarge"><span class="world-time">${d.toLocaleTimeString("en-US", { timeZone: x.t, hour: "2-digit", minute: "2-digit", hour12: true })}</span><span class="world-label">${x.l}</span></div>`).join("");
+        const now = /* @__PURE__ */ new Date();
+        const [time, period] = (enlarged?.secondFormat || localFormat).format(now).split(/\s+/);
+        timeNode.nodeValue = time;
+        ampmEl.textContent = period;
+        zoneEl.textContent = enlarged?.l || localZoneLabel;
+        const minute = Math.floor(now.getTime() / 6e4);
+        if (minute === lastMinute) return;
+        lastMinute = minute;
+        dateEl.textContent = dateFormat.format(now);
+        zones.forEach((zone, i) => {
+          worldTimes[i].textContent = zone.minuteFormat.format(now);
+        });
       }
-      tk();
-      setInterval(tk, 1e3);
-      tipCtrl.show();
+      function syncRefresh() {
+        clearInterval(tickInterval);
+        if (!active || document.hidden) return;
+        tk();
+        tickInterval = setInterval(tk, 1e3);
+      }
+      window.addEventListener("toolchange", (event) => {
+        const entering = !active && event.detail === "clock";
+        active = event.detail === "clock";
+        if (entering) tipCtrl.show();
+        else if (!active) tipCtrl.hide();
+        syncRefresh();
+      });
+      document.addEventListener("visibilitychange", syncRefresh);
       big.addEventListener("click", (e) => {
         e.stopPropagation();
         if (document.fullscreenElement) return;
         tipCtrl.hide();
-        if (tabClock.classList.contains("simple-mode")) {
-          tabClock.classList.remove("simple-mode");
-        } else {
-          tabClock.classList.add("simple-mode");
-        }
+        tabClock.classList.toggle("simple-mode");
         enlarged = null;
         tk();
       });
@@ -2098,7 +2643,7 @@
       worldEl.addEventListener("click", (e) => {
         const chip = e.target.closest(".world-chip");
         if (!chip) return;
-        enlarged = z[parseInt(chip.dataset.idx, 10)];
+        enlarged = zones[Number(chip.dataset.idx)];
         tabClock.classList.add("simple-mode");
         tk();
       });
@@ -2366,52 +2911,68 @@
   init_util();
   try {
     (function() {
-      let st = 0, el = 0, intv, run = false, laps = [];
+      let started = 0, elapsed = 0, interval, running = false, active = false, laps = [];
       const big = document.getElementById("swBig"), bTog = document.getElementById("swToggle"), lst = document.getElementById("swLaps");
       const tabSW = document.getElementById("tab-stopwatch");
       const tipCtrl = createFsTipController(document.getElementById("swFsTip"));
       function fmt(ms) {
-        const d = new Date(ms);
-        return String(d.getUTCMinutes()).padStart(2, "0") + ":" + String(d.getUTCSeconds()).padStart(2, "0") + "." + String(Math.floor(d.getUTCMilliseconds() / 10)).padStart(2, "0");
+        const totalSeconds = Math.floor(ms / 1e3);
+        const hours = Math.floor(totalSeconds / 3600);
+        const pad = (value) => String(value).padStart(2, "0");
+        const clock = `${pad(Math.floor(totalSeconds / 60) % 60)}:${pad(totalSeconds % 60)}.${pad(Math.floor(ms / 10) % 100)}`;
+        return hours ? `${pad(hours)}:${clock}` : clock;
       }
-      function tk() {
-        el = Date.now() - st;
-        big.textContent = fmt(el);
+      function currentElapsed() {
+        return running ? elapsed + performance.now() - started : elapsed;
       }
+      function refresh() {
+        big.textContent = fmt(currentElapsed());
+      }
+      function syncRefresh() {
+        clearInterval(interval);
+        if (!active || document.hidden) return;
+        refresh();
+        if (running) interval = setInterval(refresh, 47);
+      }
+      window.addEventListener("toolchange", (event) => {
+        active = event.detail === "stopwatch";
+        syncRefresh();
+      });
+      document.addEventListener("visibilitychange", syncRefresh);
       bTog.addEventListener("click", () => {
-        if (run) {
-          clearInterval(intv);
-          run = false;
+        if (running) {
+          elapsed = currentElapsed();
+          running = false;
           bTog.textContent = "Resume";
           tipCtrl.hide();
         } else {
-          st = Date.now() - el;
-          intv = setInterval(tk, 47);
-          run = true;
+          started = performance.now();
+          running = true;
           bTog.textContent = "Stop";
           tipCtrl.show();
         }
+        syncRefresh();
       });
       document.getElementById("swLap").addEventListener("click", () => {
-        if (run) {
-          laps.unshift(el);
-          lst.innerHTML = laps.map((l, i) => `<div><span>Lap ${laps.length - i}</span><span>${fmt(l)}</span></div>`).join("");
-        }
+        if (!running) return;
+        const lap = currentElapsed();
+        laps.unshift(lap);
+        lst.innerHTML = laps.map((l, i) => `<div><span>Lap ${laps.length - i}</span><span>${fmt(l)}</span></div>`).join("");
+        big.textContent = fmt(lap);
       });
       document.getElementById("swReset").addEventListener("click", () => {
-        clearInterval(intv);
-        run = false;
-        el = 0;
+        running = false;
+        elapsed = 0;
         laps = [];
         bTog.textContent = "Start";
-        big.textContent = "00:00.00";
         lst.replaceChildren();
         tipCtrl.hide();
+        syncRefresh();
       });
       big.addEventListener("click", (e) => {
         e.stopPropagation();
         if (document.fullscreenElement) return;
-        if (run || tabSW.classList.contains("simple-mode")) {
+        if (running || tabSW.classList.contains("simple-mode")) {
           tabSW.classList.toggle("simple-mode");
           tipCtrl.hide();
         }
@@ -2508,9 +3069,16 @@
     (function() {
       let curr = null, sizes = {}, bmpCache = null;
       let fileVersion = 0;
+      let videoJob, videoRetry;
       const info = document.getElementById("cvFileInfo"), acts = document.getElementById("cvActions"), err = document.getElementById("cvError");
       const retry = document.querySelector("#cvStatus .tool-retry");
       const RASTER = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "ico", "tif", "tiff", "heic", "heif"];
+      const VIDEO = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "mpeg", "mpg"];
+      const videoTargets = [
+        { fmt: "mp4", label: "Convert to MP4" },
+        { fmt: "webm", label: "Convert to WebM" },
+        { fmt: "mp3", label: "Extract Audio (MP3)" }
+      ];
       function clearError() {
         err.hidden = true;
       }
@@ -2689,8 +3257,55 @@ ${p}`).join("\n\n")], { type: "text/plain" });
         throw new Error("Unsupported conversion");
       }
       const EXT = { jpeg: "jpg", png: "png", webp: "webp", md: "md", txt: "txt", pdf: "pdf", csv: "csv" };
+      async function downloadVideo(fmt) {
+        if (!curr || videoJob) return;
+        const job = new AbortController();
+        const file = curr;
+        const buttons = acts.querySelectorAll("button");
+        videoJob = job;
+        videoRetry = null;
+        clearError();
+        buttons.forEach((button) => {
+          button.disabled = true;
+        });
+        setFileToolBusy("cv", true);
+        setToolStatus("cv", "Loading Video Converter\u2026");
+        let video;
+        try {
+          video = await Promise.resolve().then(() => (init_video(), video_exports));
+          const output = await video.convertVideo(file, fmt, {
+            signal: job.signal,
+            onReady: () => setToolStatus("cv", fmt === "mp3" ? "Extracting Audio\u2026" : "Converting Video\u2026")
+          });
+          if (job.signal.aborted) return;
+          const base = file.name.replace(/\.[^.]+$/, "");
+          const suffix = getExt(file.name) === fmt ? "-converted" : "";
+          triggerDownload(output, `${base}${suffix}.${fmt}`);
+          setToolStatus("cv", "Download Started", { state: "success" });
+        } catch (error2) {
+          if (job.signal.aborted) return;
+          if (video && error2 instanceof video.VideoEngineLoadError) {
+            videoRetry = fmt;
+            setToolStatus("cv", error2.message, { state: "error", retry: true });
+          } else {
+            setToolStatus("cv");
+            showError2(error2.message || "Could not process this video.");
+          }
+        } finally {
+          if (videoJob === job) {
+            videoJob = null;
+            buttons.forEach((button) => {
+              button.disabled = false;
+            });
+            setFileToolBusy("cv", false);
+          }
+        }
+      }
       async function setFile(f) {
         const version = ++fileVersion;
+        videoJob?.abort();
+        videoJob = null;
+        videoRetry = null;
         curr = f;
         sizes = {};
         bmpCache = null;
@@ -2718,6 +3333,11 @@ ${p}`).join("\n\n")], { type: "text/plain" });
           await yieldToBrowser();
           if (version !== fileVersion) return;
           let ext = getExt(f.name);
+          if (VIDEO.includes(ext) || f.type.startsWith("video/")) {
+            acts.innerHTML = videoTargets.map(({ fmt, label }) => `<button type="button" class="format-btn" data-video-format="${fmt}">${label}</button>`).join("");
+            setToolStatus("cv");
+            return;
+          }
           if (!targetsFor(ext).length) {
             const head = (await f.slice(0, 512).text()).trim().toLowerCase();
             if (/^<!doctype html|<html|<\?xml/.test(head)) ext = "html";
@@ -2797,9 +3417,15 @@ ${p}`).join("\n\n")], { type: "text/plain" });
       if (cvMaxEl) cvMaxEl.textContent = `${MAX_CONVERT_MB} MB`;
       document.getElementById("cvClearBtn").addEventListener("click", () => setFile(null));
       retry.addEventListener("click", () => {
-        if (curr) setFile(curr);
+        if (videoRetry) downloadVideo(videoRetry);
+        else if (curr) setFile(curr);
       });
       acts.addEventListener("click", (e) => {
+        const videoButton = e.target.closest("button[data-video-format]");
+        if (videoButton && !videoButton.disabled) {
+          downloadVideo(videoButton.dataset.videoFormat);
+          return;
+        }
         const btn = e.target.closest(".format-btn");
         if (!btn || btn.disabled || !curr) return;
         const fmt = btn.dataset.fmt, base = curr.name.replace(/\.[^.]+$/, "");

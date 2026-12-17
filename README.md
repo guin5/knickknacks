@@ -6,6 +6,13 @@ File Convert opens immediately. Some formats and the PDF tools require an intern
 connection to load their libraries.
 The EPUB reader loads its libraries from the site.
 
+## Video conversion
+
+In **File Convert**, choose a video up to 50 MB. Common inputs include MP4,
+MOV, WebM, MKV, AVI, M4V, and MPEG. Choose MP4 or WebM for video, or **Extract
+Audio (MP3)** to download the first audio track. The video engine downloads
+when you choose an output and processes the file locally in your browser.
+
 ## EPUB reader
 
 Open **Reader** from the home screen or tool bar, then choose or drop an
