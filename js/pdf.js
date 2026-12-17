@@ -1,18 +1,18 @@
-import { formatBytes, escapeHtml, triggerDownload, wireDropzone, checkFileSize, MAX_MERGE_MB, setToolStatus, setFileToolBusy, yieldToBrowser } from './util.js';
+import { formatBytes, escapeHtml, triggerDownload, wireDropzone, MAX_MERGE_MB, setToolStatus, setFileToolBusy, yieldToBrowser, loadScript, PDF_JS_URL, configurePdfWorker, SORTABLE_URL } from './util.js';
+import { mergePdfPages } from './pdf-copy.js';
 
 /* --- MERGE / REORDER (combined) --- */
 try { (function() {
-  // Real thumbnail images are only generated for a window at each end of a large
-  // PDF. The middle pages still render as draggable placeholder cards (an
-  // ellipsis run) so the full order stays intact and editable with no data loss.
-  const THUMB_WINDOW = 15;
-
-  // `documents` is the ordered model: each entry is one source PDF ("folder")
-  // and holds its (possibly reordered / cross-moved) pages. `docMap` keeps the
-  // loaded PDFDocument + pdfjs doc + metadata keyed by id, used for export.
+  const MAX_PAGES = 2000;
+  const MAX_PREVIEWS = 2;
   let documents = [];
-  let docMap = {};
+  // Retain original File handles only. The copy worker and preview documents open
+  // files as needed, and each preview document is released with its last page.
+  let sources = {};
+  let undoState = null;
   let busy = false;
+  let exportJob = null;
+  let outputBytes = null;
 
   const docList = document.getElementById('docList');
   const btn = document.getElementById('mrExportBtn');
@@ -26,6 +26,7 @@ try { (function() {
   function syncControls() {
     btn.disabled = busy || totalPages() === 0;
     btn.classList.toggle('is-empty', totalPages() === 0);
+    undoButton.disabled = busy;
   }
 
   function setBusy(value) {
@@ -36,10 +37,6 @@ try { (function() {
     syncControls();
   }
 
-  function isWindowIndex(i, n) {
-    return n <= THUMB_WINDOW * 2 || i < THUMB_WINDOW || i >= n - THUMB_WINDOW;
-  }
-
   function moveButtons(label) {
     return `<span class="pdf-move-controls">
       <button type="button" class="pdf-move" data-action="move-earlier" aria-label="Move ${label} earlier" title="Move earlier">â†‘</button>
@@ -47,30 +44,22 @@ try { (function() {
     </span>`;
   }
 
-  function makePageCard(page, windowed, loaded) {
+  function makePageCard(page) {
     const card = document.createElement('div');
-    card.className = 'page-card';
+    card.className = 'page-card page-placeholder';
     card.dataset.homeDoc = page.homeDocId;
     card.dataset.pageIdx = page.pageIdx;
     card.dataset.origNum = page.origNum;
     const preview = document.createElement('div');
     preview.className = 'pdf-page-preview';
-    if (windowed) {
-      if (loaded) card.dataset.imgSrc = page.imgSrc;
-      card.classList.add(loaded ? 'has-thumb' : 'page-loading');
-      preview.innerHTML = `
-        ${loaded ? `<img src="${page.imgSrc}" alt="Page ${page.origNum}">` : '<img alt="Page ' + page.origNum + '">'}
-        <span class="thumb-badge">p.${page.origNum}</span>
-        <button type="button" class="thumb-remove" data-action="remove-page" aria-label="Remove page">&times;</button>`;
-    } else {
-      card.classList.add('page-placeholder');
-      preview.innerHTML = `
-        <span class="page-ellipsis">&hellip;</span>
-        <span class="thumb-badge">p.${page.origNum}</span>
-        <button type="button" class="thumb-remove" data-action="remove-page" aria-label="Remove page">&times;</button>`;
-    }
+    preview.style.minHeight = '132px';
+    preview.innerHTML = `
+      <span class="page-ellipsis" aria-hidden="true">&hellip;</span>
+      <span class="thumb-badge">p.${page.origNum}</span>
+      <button type="button" class="thumb-remove" data-action="remove-page" aria-label="Remove page">&times;</button>`;
     card.appendChild(preview);
     card.insertAdjacentHTML('beforeend', moveButtons(`page ${page.origNum}`));
+    observer.observe(card);
     return card;
   }
 
@@ -78,7 +67,7 @@ try { (function() {
     if (typeof Sortable === 'undefined' || body._sortable) return;
     body._sortable = new Sortable(body, {
       group: 'mr-pages', draggable: '.page-card', filter: 'button', preventOnFilter: false,
-      animation: 150, onEnd: syncFromDOM
+      animation: 150, onEnd: onReorder
     });
   }
 
@@ -103,11 +92,7 @@ try { (function() {
     body.className = 'pages';
     body.id = `${doc.id}-pages`;
     body.hidden = !doc.expanded;
-    const n = doc.pages.length;
-    doc.pages.forEach((p, i) => {
-      const windowed = isWindowIndex(i, n);
-      body.appendChild(makePageCard(p, windowed, !!p.imgSrc));
-    });
+    doc.pages.forEach(page => body.appendChild(makePageCard(page)));
 
     card.appendChild(head);
     card.appendChild(body);
@@ -118,71 +103,239 @@ try { (function() {
     return card;
   }
 
-  async function generateThumbs(card, doc) {
-    const body = card.querySelector('.pages');
-    const id = doc.id;
-    const n = doc.pages.length;
-    for (let i = 0; i < n; i++) {
-      if (!isWindowIndex(i, n)) continue;
-      const pc = body.children[i];
-      if (!pc || !pc.classList.contains('page-loading')) continue;
-      const p = doc.pages[i];
-      try {
-        const pg = await docMap[id].pdfjsDoc.getPage(p.pageIdx + 1);
-        const vp = pg.getViewport({ scale: 0.5 });
-        const canvas = document.createElement('canvas');
-        canvas.width = vp.width; canvas.height = vp.height;
-        await pg.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-        const url = canvas.toDataURL('image/jpeg', 0.8);
-        p.imgSrc = url;
-        pc.dataset.imgSrc = url;
-        pc.classList.remove('page-loading');
-        pc.classList.add('has-thumb');
-        const img = pc.querySelector('img');
-        if (img) img.src = url;
-      } catch (e) { /* leave placeholder if a page fails to render */ }
+  const previewStatus = document.createElement('p');
+  previewStatus.className = 'note';
+  previewStatus.hidden = true;
+  previewStatus.setAttribute('role', 'status');
+  const previewMessage = document.createElement('span');
+  const retryPreviews = document.createElement('button');
+  retryPreviews.className = 'tool-retry';
+  retryPreviews.type = 'button';
+  retryPreviews.textContent = 'Retry';
+  previewStatus.append(previewMessage, ' ', retryPreviews);
+  docList.before(previewStatus);
+
+  const visibleCards = new Set();
+  const rendering = new Set();
+  let previewBlocked = false;
+  let dragFailed = false;
+  let dragLoading = false;
+  let previewLoading = 0;
+  let dragReady = false;
+
+  function updateDependencyStatus() {
+    const messages = [];
+    if (previewBlocked) messages.push('Page previews unavailable.');
+    else if (previewLoading) messages.push('Loading page previews…');
+    if (dragFailed) messages.push('Drag reorder unavailable. Use the arrow buttons.');
+    else if (dragLoading) messages.push('Loading drag reorder…');
+    previewStatus.hidden = !messages.length || !totalPages();
+    previewMessage.textContent = messages.join(' ');
+    retryPreviews.hidden = !previewBlocked && !dragFailed;
+  }
+
+  function releasePreview(card) {
+    const img = card.querySelector('img');
+    if (img) {
+      URL.revokeObjectURL(img.src);
+      img.remove();
+      const ellipsis = card.querySelector('.page-ellipsis');
+      ellipsis.hidden = false;
+      card.classList.add('page-placeholder');
+      card.classList.remove('has-thumb');
     }
   }
 
-  function setEmptyState() {
-    if (!documents.length) {
-      docList.replaceChildren();
+  function stopObserving(card) {
+    observer.unobserve(card);
+    visibleCards.delete(card);
+    releasePreview(card);
+  }
+
+  function releaseSource(source) {
+    const task = source.previewTask;
+    source.previewToken = null;
+    source.previewTask = null;
+    source.previewPromise = null;
+    if (task) task.destroy().catch(() => {});
+  }
+
+  function getPreviewDocument(source) {
+    if (!source.previewPromise) {
+      const token = {};
+      source.previewToken = token;
+      source.previewPromise = (async () => {
+        previewLoading++;
+        updateDependencyStatus();
+        try {
+          await loadScript(PDF_JS_URL);
+          configurePdfWorker();
+          const data = new Uint8Array(await source.file.arrayBuffer());
+          if (source.previewToken !== token) throw new Error('Source removed');
+          const task = pdfjsLib.getDocument({ data, isEvalSupported: false });
+          source.previewTask = task;
+          let timeout;
+          try {
+            return await Promise.race([
+              task.promise,
+              new Promise((_, reject) => {
+                timeout = setTimeout(() => reject(new Error('PDF preview timed out')), 15000);
+              }),
+            ]);
+          } finally {
+            clearTimeout(timeout);
+          }
+        } finally {
+          previewLoading--;
+          updateDependencyStatus();
+        }
+      })().catch(error => {
+        if (source.previewToken === token) releaseSource(source);
+        throw error;
+      });
+    }
+    return source.previewPromise;
+  }
+
+  async function renderThumbnail(card) {
+    const source = sources[card.dataset.homeDoc];
+    if (!source) return;
+    let preview;
+    try {
+      preview = await getPreviewDocument(source);
+    } catch {
+      if (card.isConnected && sources[card.dataset.homeDoc] === source) {
+        previewBlocked = true;
+        updateDependencyStatus();
+      }
+      return;
+    }
+    if (!visibleCards.has(card) || !card.isConnected) return;
+    let page;
+    let canvas;
+    try {
+      page = await preview.getPage(Number(card.dataset.pageIdx) + 1);
+      const full = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(220 / full.width, 300 / full.height, 1) });
+      canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+      if (!blob || !visibleCards.has(card) || !card.isConnected) return;
+      const img = document.createElement('img');
+      img.src = URL.createObjectURL(blob);
+      img.alt = `Page ${card.dataset.origNum}`;
+      img.style.height = '132px';
+      img.style.objectFit = 'contain';
+      card.querySelector('.pdf-page-preview').prepend(img);
+      card.querySelector('.page-ellipsis').hidden = true;
+      card.classList.remove('page-placeholder');
+      card.classList.add('has-thumb');
+    } catch {
+      // A page that cannot be rendered can still be moved and exported.
+      if (card.isConnected) card.dataset.previewFailed = 'true';
+    } finally {
+      try { page?.cleanup(); } catch { /* Source may have been destroyed. */ }
+      if (canvas) canvas.width = canvas.height = 0;
     }
   }
 
-  // Rebuild `documents` from the current DOM after a move or removal, then refresh
-  // derived UI (counts, export button, empty docs removed).
+  function pumpPreviews() {
+    if (previewBlocked) return;
+    for (const card of visibleCards) {
+      if (rendering.size >= MAX_PREVIEWS) return;
+      if (!card.isConnected || rendering.has(card) || card.dataset.previewFailed || card.querySelector('img')) continue;
+      rendering.add(card);
+      renderThumbnail(card).finally(() => {
+        rendering.delete(card);
+        pumpPreviews();
+      });
+    }
+  }
+
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (isIntersecting && target.isConnected) visibleCards.add(target);
+      else {
+        visibleCards.delete(target);
+        releasePreview(target);
+      }
+    }
+    pumpPreviews();
+  }, { rootMargin: '350px 0px' });
+
+  async function loadDrag() {
+    if (dragReady || dragLoading) return;
+    dragFailed = false;
+    dragLoading = true;
+    updateDependencyStatus();
+    try {
+      await loadScript(SORTABLE_URL);
+      if (typeof Sortable === 'undefined') throw new Error('Drag reorder unavailable');
+      new Sortable(docList, { group: 'mr-docs', draggable: '.doc-card', handle: '.doc-handle', animation: 150, onEnd: onReorder });
+      dragReady = true;
+      dragFailed = false;
+      docList.querySelectorAll('.doc-card.expanded .pages').forEach(enablePageDrag);
+    } catch {
+      dragFailed = true;
+    } finally {
+      dragLoading = false;
+      updateDependencyStatus();
+    }
+  }
+
+  retryPreviews.addEventListener('click', () => {
+    if (dragFailed) loadDrag();
+    if (previewBlocked) {
+      previewBlocked = false;
+      updateDependencyStatus();
+      pumpPreviews();
+    }
+  });
+
+  function clearUndo() {
+    undoState = null;
+    undoButton.hidden = true;
+  }
+
   function syncFromDOM() {
+    const previous = new Map(documents.map(doc => [doc.id, doc]));
     const next = [];
     docList.querySelectorAll(':scope > .doc-card').forEach(card => {
       const id = card.dataset.docId;
-      const pages = [];
-      card.querySelectorAll('.pages .page-card').forEach(pc => {
-        pages.push({
-          homeDocId: pc.dataset.homeDoc,
-          pageIdx: parseInt(pc.dataset.pageIdx, 10),
-          origNum: parseInt(pc.dataset.origNum, 10),
-          imgSrc: pc.dataset.imgSrc || null,
-        });
-      });
-      if (!pages.length) { card.remove(); return; }
-      next.push({ id, name: docMap[id].name, size: docMap[id].size, origCount: docMap[id].numPages, expanded: card.classList.contains('expanded'), pages });
+      const pages = Array.from(card.querySelectorAll('.pages .page-card'), pc => ({
+        homeDocId: pc.dataset.homeDoc,
+        pageIdx: Number(pc.dataset.pageIdx),
+        origNum: Number(pc.dataset.origNum),
+      }));
+      if (!pages.length) {
+        card.querySelector('.pages')._sortable?.destroy();
+        card.remove();
+        return;
+      }
+      next.push({ ...previous.get(id), expanded: card.classList.contains('expanded'), pages });
+      const meta = card.querySelector('.doc-meta');
+      meta.textContent = `${pages.length} page${pages.length !== 1 ? 's' : ''} · ${formatBytes(previous.get(id).size)}`;
     });
     documents = next;
-    const retainedDocs = new Set(documents.flatMap(doc => [doc.id, ...doc.pages.map(page => page.homeDocId)]));
-    for (const id of Object.keys(docMap)) {
-      if (!retainedDocs.has(id)) delete docMap[id];
-    }
-    documents.forEach(d => {
-      const card = docList.querySelector(`.doc-card[data-doc-id="${d.id}"]`);
-      if (card) {
-        const meta = card.querySelector('.doc-meta');
-        if (meta) meta.textContent = `${d.pages.length} page${d.pages.length !== 1 ? 's' : ''} Â· ${formatBytes(d.size)}`;
+    const retained = new Set(documents.flatMap(doc => doc.pages.map(page => page.homeDocId)));
+    for (const [id, source] of Object.entries(sources)) {
+      if (!retained.has(id)) {
+        releaseSource(source);
+        delete sources[id];
       }
-    });
+    }
+    outputBytes = null;
     syncControls();
-    setEmptyState();
     syncMoveButtons();
+    updateSizePreview();
+    updateDependencyStatus();
+  }
+
+  function onReorder() {
+    clearUndo();
+    syncFromDOM();
   }
 
   function toggleDoc(card) {
@@ -238,43 +391,81 @@ try { (function() {
     if (preservesFocus) container.moveBefore(item, before);
     else container.insertBefore(item, before);
 
-    syncFromDOM();
-    updateSizePreview();
+    onReorder();
     item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     control.focus({ preventScroll: true });
 
     const position = Array.from(container.children).indexOf(item) + 1;
     const label = item.classList.contains('page-card')
-      ? `Page ${item.dataset.origNum} of ${docMap[item.dataset.homeDoc].name}`
-      : docMap[item.dataset.docId].name;
-    const destinationName = destination ? ` in ${docMap[destination.dataset.docId].name}` : '';
+      ? `Page ${item.dataset.origNum} of ${sources[item.dataset.homeDoc].file.name}`
+      : item.querySelector('.doc-name').textContent;
+    const destinationName = destination ? ` in ${destination.querySelector('.doc-name').textContent}` : '';
     const announcement = `${label} moved to position ${position} of ${container.children.length}${destinationName}.`;
     moveStatus.textContent = '';
     clearTimeout(moveAnnouncement);
     moveAnnouncement = setTimeout(() => { moveStatus.textContent = announcement; }, preservesFocus ? 0 : 500);
   }
 
+  const undoButton = document.createElement('button');
+  undoButton.className = 'tool-retry';
+  undoButton.type = 'button';
+  undoButton.textContent = 'Undo removal';
+  undoButton.hidden = true;
+  const cancelButton = document.createElement('button');
+  cancelButton.className = 'btn-primary';
+  cancelButton.type = 'button';
+  cancelButton.textContent = 'Cancel merge';
+  cancelButton.hidden = true;
+  btn.before(undoButton);
+  btn.after(cancelButton);
+
+  function retainedPageCount() {
+    return Object.values(sources).reduce((sum, source) => sum + source.numPages, 0);
+  }
+
+  function retainedBytes() {
+    return Object.values(sources).reduce((sum, source) => sum + source.file.size, 0);
+  }
+
   function updateSizePreview() {
     const el = document.getElementById('mrSizePreview');
-    const originalTotal = documents.reduce((n, d) => n + d.origCount, 0);
-    const multi = documents.length > 1;
-    const deleted = totalPages() < originalTotal;
-    if (!multi && !deleted) { el.hidden = true; return; }
-    el.hidden = false;
-    const bytes = documents.reduce((n, d) => n + d.size, 0);
-    el.textContent = `Combined size: â‰ˆ ${formatBytes(bytes)}`;
+    el.hidden = !totalPages();
+    el.textContent = `Original files: ${formatBytes(retainedBytes())}`;
+    if (outputBytes !== null) el.textContent += ` · Output: ${formatBytes(outputBytes)} (${outputBytes.toLocaleString()} bytes)`;
   }
 
   docList.addEventListener('click', e => {
-    const t = e.target.closest('[data-action]');
-    if (!t || busy) return;
-    if (t.classList.contains('pdf-move')) {
-      moveItem(t);
+    const target = e.target.closest('[data-action]');
+    if (!target || busy) return;
+    if (target.classList.contains('pdf-move')) {
+      moveItem(target);
       return;
     }
-    t.closest(t.dataset.action === 'remove-doc' ? '.doc-card' : '.page-card').remove();
+    undoState = { documents, sources: { ...sources } };
+    undoButton.hidden = false;
+    const removed = target.closest(target.dataset.action === 'remove-doc' ? '.doc-card' : '.page-card');
+    if (removed.classList.contains('page-card')) stopObserving(removed);
+    else {
+      removed.querySelectorAll('.page-card').forEach(stopObserving);
+      removed.querySelector('.pages')._sortable?.destroy();
+    }
+    removed.remove();
     syncFromDOM();
+  });
+
+  undoButton.addEventListener('click', () => {
+    if (!undoState || busy) return;
+    docList.querySelectorAll('.page-card').forEach(stopObserving);
+    docList.querySelectorAll('.pages').forEach(body => body._sortable?.destroy());
+    docList.replaceChildren();
+    documents = undoState.documents;
+    sources = undoState.sources;
+    clearUndo();
+    documents.forEach(renderDoc);
+    syncControls();
+    syncMoveButtons();
     updateSizePreview();
+    updateDependencyStatus();
   });
 
   wireDropzone(document.getElementById('mrDropzone'), document.getElementById('mrFileInput'), document.getElementById('mrBrowseBtn'), async files => {
@@ -282,77 +473,113 @@ try { (function() {
     const pdfFiles = Array.from(files).filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
     if (!pdfFiles.length) { showMrError('Choose a PDF file to merge or reorder.'); return; }
     if (mrErr) mrErr.hidden = true;
+    clearUndo();
     setBusy(true);
     let completed = 0, added = 0;
     try {
       for (const file of pdfFiles) {
-        setToolStatus('mr', `Reading ${file.name}â€¦ (${completed + 1}/${pdfFiles.length})`, { value: completed, max: pdfFiles.length });
+        setToolStatus('mr', `Reading ${file.name}… (${completed + 1}/${pdfFiles.length})`, { value: completed, max: pdfFiles.length });
         await yieldToBrowser();
         try {
-          const sizeErr = checkFileSize(file, MAX_MERGE_MB);
-          if (sizeErr) throw new Error(sizeErr);
-          const buf = await file.arrayBuffer();
-          const srcPdf = await PDFLib.PDFDocument.load(buf, { ignoreEncryption: true });
-          const pdfjsDoc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+          if (retainedBytes() + file.size > MAX_MERGE_MB * 1024 * 1024) {
+            throw new Error(`Combined original files must be at most ${MAX_MERGE_MB} MB.`);
+          }
+          const srcPdf = await PDFLib.PDFDocument.load(await file.arrayBuffer());
+          const numPages = srcPdf.getPageCount();
+          if (!numPages || retainedPageCount() + numPages > MAX_PAGES) {
+            throw new Error(`Choose PDFs with a combined total of 1–${MAX_PAGES.toLocaleString()} pages.`);
+          }
           const id = 'd' + Math.random().toString(36).slice(2);
-          docMap[id] = { srcPdf, pdfjsDoc, numPages: pdfjsDoc.numPages, name: file.name, size: file.size };
-          const pages = [];
-          for (let i = 1; i <= pdfjsDoc.numPages; i++) pages.push({ homeDocId: id, pageIdx: i - 1, origNum: i, imgSrc: null });
-          const docObj = { id, name: file.name, size: file.size, expanded: true, origCount: pdfjsDoc.numPages, pages };
-          documents.push(docObj);
-          const card = renderDoc(docObj);
-          await generateThumbs(card, docObj);
+          sources[id] = { file, numPages, previewPromise: null, previewTask: null };
+          const pages = Array.from({ length: numPages }, (_, index) => ({ homeDocId: id, pageIdx: index, origNum: index + 1 }));
+          const doc = { id, name: file.name, size: file.size, expanded: true, pages };
+          documents = [...documents, doc];
+          renderDoc(doc);
           added++;
         } catch (e) {
           showMrError(`Could not add ${file.name}: ${e.message || e}`);
         }
         completed++;
-        setToolStatus('mr', `Reading PDFsâ€¦ (${completed}/${pdfFiles.length})`, { value: completed, max: pdfFiles.length });
       }
       syncMoveButtons();
+      if (added) outputBytes = null;
       updateSizePreview();
-      if (added) setToolStatus('mr', `${added} PDF${added === 1 ? '' : 's'} Added${added < pdfFiles.length ? `; ${pdfFiles.length - added} Skipped` : ''}`, { state: 'success' });
-      else setToolStatus('mr');
+      if (added) {
+        setToolStatus('mr', `${added} PDF${added === 1 ? '' : 's'} Added${added < pdfFiles.length ? `; ${pdfFiles.length - added} Skipped` : ''}`, { state: 'success' });
+        loadDrag();
+      } else setToolStatus('mr');
     } finally {
       setBusy(false);
     }
   });
-  const mrMaxEl = document.querySelector('#mrMaxSize .upload-size');
-  if (mrMaxEl) mrMaxEl.textContent = `${MAX_MERGE_MB} MB`;
+  const mrMaxEl = document.getElementById('mrMaxSize');
+  if (mrMaxEl) mrMaxEl.textContent = `Max ${MAX_MERGE_MB} MB / ${MAX_PAGES.toLocaleString()} pages combined`;
 
-  if (typeof Sortable !== 'undefined') {
-    new Sortable(docList, { group: 'mr-docs', draggable: '.doc-card', handle: '.doc-handle', animation: 150, onEnd: syncFromDOM });
+  function runWorker(job, inputs, ordered, progress) {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./js/pdf-export-worker.js', document.baseURI), { type: 'module' });
+      job.cancel = () => {
+        worker.terminate();
+        reject(new DOMException('Merge cancelled', 'AbortError'));
+      };
+      worker.onmessage = ({ data }) => {
+        if ('completed' in data) progress(data.completed);
+        else {
+          worker.terminate();
+          if (data.error) reject(new Error(data.error));
+          else resolve(data.bytes);
+        }
+      };
+      worker.onerror = event => {
+        worker.terminate();
+        reject(new Error(event.message || 'PDF merge worker failed'));
+      };
+      worker.postMessage({ sources: inputs, ordered });
+    });
   }
+
+  cancelButton.addEventListener('click', () => {
+    if (!exportJob) return;
+    exportJob.cancelled = true;
+    exportJob.cancel?.();
+  });
 
   btn.addEventListener('click', async () => {
     if (busy || !totalPages()) return;
     if (mrErr) mrErr.hidden = true;
-    const total = totalPages();
-    let completed = 0;
+    const ordered = documents.flatMap(doc => doc.pages);
+    const inputs = Object.fromEntries(Object.entries(sources).map(([id, source]) => [id, source.file]));
+    const job = { cancelled: false };
+    exportJob = job;
+    const checkCancelled = () => {
+      if (job.cancelled) throw new DOMException('Merge cancelled', 'AbortError');
+    };
+    const progress = completed => setToolStatus('mr', completed === null ? 'Preparing Download…' : `Merging Pages… (${completed}/${ordered.length})`, { value: completed, max: ordered.length });
     setBusy(true);
-    btn.textContent = 'Mergingâ€¦';
-    setToolStatus('mr', `Merging Pagesâ€¦ (0/${total})`, { value: 0, max: total });
+    btn.textContent = 'Merging…';
+    cancelButton.hidden = false;
+    progress(0);
     try {
       await yieldToBrowser();
-      const out = await PDFLib.PDFDocument.create();
-      for (const d of documents) {
-        for (const p of d.pages) {
-          const src = docMap[p.homeDocId].srcPdf;
-          const [copied] = await out.copyPages(src, [p.pageIdx]);
-          out.addPage(copied);
-          completed++;
-          setToolStatus('mr', `Merging Pagesâ€¦ (${completed}/${total})`, { value: completed, max: total });
-          if (completed % 5 === 0) await yieldToBrowser();
-        }
-      }
-      setToolStatus('mr', 'Preparing Downloadâ€¦');
-      await yieldToBrowser();
-      triggerDownload(new Blob([await out.save()], { type: 'application/pdf' }), 'merged.pdf');
+      checkCancelled();
+      const bytes = location.protocol === 'file:' || typeof Worker === 'undefined'
+        ? await mergePdfPages(PDFLib, inputs, ordered, { progress, yieldControl: yieldToBrowser, checkCancelled })
+        : await runWorker(job, inputs, ordered, progress);
+      checkCancelled();
+      outputBytes = bytes.length;
+      updateSizePreview();
+      triggerDownload(new Blob([bytes], { type: 'application/pdf' }), 'merged.pdf');
       setToolStatus('mr', 'Download Started', { state: 'success' });
-    } catch (e) { setToolStatus('mr'); showMrError('Merge failed: ' + e.message); }
-    finally { setBusy(false); btn.textContent = 'Merge & Download'; }
+    } catch (e) {
+      if (e.name === 'AbortError') setToolStatus('mr', 'Merge cancelled', { state: 'success' });
+      else { setToolStatus('mr'); showMrError('Merge failed: ' + e.message); }
+    } finally {
+      exportJob = null;
+      cancelButton.hidden = true;
+      setBusy(false);
+      btn.textContent = 'Merge & Download';
+    }
   });
 
-  setEmptyState();
   syncControls();
 })(); } catch (e) { console.error('Merge/Reorder failed to init', e); throw e; }
