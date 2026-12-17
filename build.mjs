@@ -1,3 +1,4 @@
+import './vendor.mjs';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 
@@ -14,6 +15,7 @@ await build({
   entryPoints: ['js/app.js'],
   bundle: true,
   format: 'iife',
+  minify: true,
   outfile: 'js/app.bundle.js',
   banner: { js: `/*! @ffmpeg/ffmpeg\n${ffmpegLicense.trimEnd()}\n*/` },
   define: { 'import.meta.url': 'document.baseURI' },

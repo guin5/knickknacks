@@ -1,7 +1,8 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import workerSource from 'ffmpeg-worker-source';
 
-const CORE_URL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.js';
+const CORE_URL = location.protocol === 'file:' ? 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.js'
+  : new URL('./vendor/ffmpeg-core.js', document.baseURI).href;
 const VIDEO_STREAMS = ['-map', '0:V:0', '-map', '0:a:0?'];
 
 const FORMATS = {

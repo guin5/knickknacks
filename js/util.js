@@ -1,26 +1,40 @@
-/* --- Shared Helpers --- */
-export const PDF_LIB_URL = 'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js';
-export const PDF_JS_URL = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js';
-export const JSZIP_URL = './vendor/epub/jszip-3.10.1.min.js';
-
+export const PDF_LIB_URL = './vendor/pdf-lib.min.js';
+export const PDF_JS_URL = './vendor/pdf.js';
+export const SORTABLE_URL = './vendor/Sortable.min.js';
+export const JSZIP_URL = './vendor/jszip.min.js';
 export function configurePdfWorker() {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 }
 
+const scripts = new Map();
 export function loadScript(url) {
-  const cache = loadScript._cache;
-  if (cache[url]) return cache[url];
-  cache[url] = new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = url;
-    if (new URL(s.src).origin !== location.origin) s.crossOrigin = 'anonymous';
-    s.onload = resolve;
-    s.onerror = () => { delete cache[url]; reject(new Error('Failed to load ' + url)); };
-    document.head.appendChild(s);
+  if (scripts.has(url)) return scripts.get(url);
+  const pending = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const fail = () => {
+      clearTimeout(timer);
+      script.remove();
+      scripts.delete(url);
+      reject(new Error('Failed to load ' + url));
+    };
+    const timer = setTimeout(fail, 20000);
+    script.src = url;
+    script.onerror = fail;
+    script.onload = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    document.head.appendChild(script);
   });
-  return cache[url];
+  scripts.set(url, pending);
+  if (url === PDF_JS_URL && location.protocol === 'file:') {
+    const local = pending.then(() => loadScript('./vendor/pdf-local-worker.js'))
+      .catch(error => { scripts.delete(url); throw error; });
+    scripts.set(url, local);
+    return local;
+  }
+  return pending;
 }
-loadScript._cache = {};
 export function loadScripts(urls, { sequential = false } = {}) {
   // Some browser libraries capture their dependencies when the script executes.
   return sequential

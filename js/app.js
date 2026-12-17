@@ -7,13 +7,9 @@ import './wordcount.js';
 import './converter.js';
 
 /* --- Lazy Script Loader --- */
-import { configurePdfWorker, JSZIP_URL, loadScripts, PDF_JS_URL, PDF_LIB_URL, setToolStatus, setFileToolBusy } from './util.js';
+import { JSZIP_URL, loadScripts, PDF_LIB_URL, setToolStatus, setFileToolBusy } from './util.js';
 
-const PDF_SCRIPTS = [
-  PDF_LIB_URL,
-  'https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js',
-  PDF_JS_URL,
-];
+const PDF_SCRIPTS = [PDF_LIB_URL];
 const EPUB_SCRIPTS = [
   JSZIP_URL,
   './vendor/epub/epubjs-0.3.93.min.js',
@@ -29,9 +25,9 @@ function loadTabModule(tabName) {
   if (tool) {
     if (!_tabLoads[tool.key]) {
       setFileToolBusy(tool.prefix, true);
-      setToolStatus(tool.prefix);
+      setToolStatus(tool.prefix, `Loading ${tool.label}…`);
       _tabLoads[tool.key] = loadScripts(tool.scripts, { sequential: tool.sequential }).then(() => {
-        if (tabName === 'mr') configurePdfWorker();
+        setToolStatus(tool.prefix);
         return tool.load();
       }).then(() => {
         setFileToolBusy(tool.prefix, false);
@@ -115,6 +111,7 @@ function activateTab(tabName, focusInput) {
     else b.removeAttribute('aria-current');
   });
   document.querySelectorAll('.tab-panel').forEach(p => p.hidden = p.id !== 'tab-' + tabName);
+  window.dispatchEvent(new CustomEvent('toolchange', { detail: tabName }));
   loadTabModule(tabName);
   if (tabName === 'units' && focusInput) document.getElementById('num-in').focus();
   if (tabName === 'words' && focusInput) document.getElementById('wcInput').focus();
