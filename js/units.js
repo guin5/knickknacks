@@ -3,7 +3,7 @@ try { (function() {
   const catNames = { length: 'length', mass: 'weight', temp: 'temperature', time: 'time', currency: 'currency', volume: 'volume' };
   const unitDB = {
       meter: { cat: 'length', factor: 1, names: ['m', 'meter', 'meters', 'metre', 'metres'], display: 'meters' },
-      kilometer: { cat: 'length', factor: 1000, names: ['km', 'kilometer', 'kilometers', 'k'], display: 'kilometers' },
+      kilometer: { cat: 'length', factor: 1000, names: ['km', 'kilometer', 'kilometers'], display: 'kilometers' },
       centimeter: { cat: 'length', factor: 0.01, names: ['cm', 'centimeter', 'centimeters'], display: 'centimeters' },
       millimeter: { cat: 'length', factor: 0.001, names: ['mm', 'millimeter', 'millimeters'], display: 'millimeters' },
       mile: { cat: 'length', factor: 1609.344, names: ['mi', 'mile', 'miles'], display: 'miles' },
@@ -18,8 +18,8 @@ try { (function() {
       liter: { cat: 'volume', factor: 1, names: ['l', 'liter', 'liters', 'litre', 'litres'], display: 'liters' },
       milliliter: { cat: 'volume', factor: 0.001, names: ['ml', 'milliliter', 'milliliters', 'millilitre', 'millilitres'], display: 'milliliters' },
       gallon: { cat: 'volume', factor: 3.78541, names: ['gal', 'gallon', 'gallons'], display: 'gallons' },
-      celsius: { cat: 'temp', names: ['c', 'celsius'], display: '°C' },
-      fahrenheit: { cat: 'temp', names: ['f', 'fahrenheit'], display: '°F' },
+      celsius: { cat: 'temp', names: ['c', '°c', 'celsius'], display: '°C' },
+      fahrenheit: { cat: 'temp', names: ['f', '°f', 'fahrenheit'], display: '°F' },
       kelvin: { cat: 'temp', names: ['k', 'kelvin'], display: 'K' },
       second: { cat: 'time', factor: 1, names: ['s', 'sec', 'second', 'seconds'], display: 'seconds' },
       minute: { cat: 'time', factor: 60, names: ['min', 'minute', 'minutes'], display: 'minutes' },
@@ -27,7 +27,7 @@ try { (function() {
       day: { cat: 'time', factor: 86400, names: ['d', 'day', 'days'], display: 'days' },
       usd: { cat: 'currency', factor: 1, names: ['usd', '$', 'dollar', 'dollars', 'us', 'american', 'america', 'united states'], display: 'USD' },
       eur: { cat: 'currency', factor: 1.09, names: ['eur', '€', 'euro', 'euros', 'eu', 'european', 'europe'], display: 'EUR' },
-      gbp: { cat: 'currency', factor: 1.34, names: ['gbp', '£', 'pound', 'pounds', 'uk', 'british', 'britain', 'england', 'english'], display: 'GBP' }
+      gbp: { cat: 'currency', factor: 1.34, names: ['gbp', '£', 'pound sterling', 'pounds sterling', 'uk', 'british', 'britain', 'england', 'english'], display: 'GBP' }
   };
 
   const numIn = document.getElementById('num-in');
@@ -39,6 +39,11 @@ try { (function() {
   const destState = { input: document.getElementById('dest-in'), ghost: document.getElementById('dest-ghost'), measure: document.getElementById('dest-measure'), query: '', matches: [], selectedIdx: 0, acceptedUnit: null };
 
   updateMeasure(numIn, numMeasure, null); updateUI(srcState); updateUI(destState);
+  numIn.setAttribute('aria-describedby', 'unit-input-hint');
+  const hint = document.querySelector('#tab-units .hint-text');
+  hint.id = 'unit-input-hint';
+  hint.textContent = 'Space to jump · Decimal point, commas for thousands';
+  resultDisplay.setAttribute('aria-live', 'polite');
 
   function findMatches(query) {
       if (!query) return [];
@@ -55,7 +60,13 @@ try { (function() {
       let typed = state.query || '', remainder = '', placeholderText = 'unit'; 
       if (state.matches.length > 0 && typed) { remainder = state.matches[state.selectedIdx].matchStr.substring(typed.length); } 
       else if (!typed && state === destState && srcState.acceptedUnit) { remainder = getDefaultDestAbbrev(srcState.acceptedUnit, unitDB[srcState.acceptedUnit].cat); }
-      state.ghost.innerHTML = (!typed && !remainder) ? `<span style="color: var(--border)">${placeholderText}</span>` : `<span style="color: var(--text)">${typed}</span><span style="color: var(--ghost)">${remainder}</span>`;
+      const typedSpan = document.createElement('span');
+      const remainderSpan = document.createElement('span');
+      typedSpan.style.color = typed || remainder ? 'var(--text)' : 'var(--border)';
+      typedSpan.textContent = typed || (!remainder ? placeholderText : '');
+      remainderSpan.style.color = 'var(--ghost)';
+      remainderSpan.textContent = remainder;
+      state.ghost.replaceChildren(typedSpan, remainderSpan);
       updateMeasure(state.input, state.measure, (typed + remainder) || placeholderText);
   }
 
@@ -101,8 +112,12 @@ try { (function() {
   }
 
   function handleUnitKeydown(e, state, nextEl, prevEl, isDest) {
-      if (e.key === 'Tab' || e.key === 'Enter' || e.key === ' ') {
-          if (isDest && (e.key === 'Enter' || e.key === 'Tab')) { e.preventDefault(); acceptCompletion(state, nextEl); calculate(); commitToHistory(); return; }
+      if (e.key === 'Tab') {
+          if (!e.shiftKey) { acceptCompletion(state, null); calculate(); }
+          return;
+      }
+      if (e.key === 'Enter' || e.key === ' ') {
+          if (isDest && e.key === 'Enter') { e.preventDefault(); acceptCompletion(state, nextEl); calculate(); commitToHistory(); return; }
           e.preventDefault(); const accepted = acceptCompletion(state, nextEl);
           if (!isDest && accepted) { if (destState.acceptedUnit && unitDB[destState.acceptedUnit].cat !== accepted.cat) { destState.input.value = ''; destState.query = ''; destState.acceptedUnit = null; } }
           calculate();
@@ -122,11 +137,31 @@ try { (function() {
       return val * (src.factor / dest.factor);
   }
 
+  // Accept ungrouped decimals or three-digit comma groups, optionally with an exponent.
+  function parseAmount(text) {
+      const value = text.trim();
+      if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) return NaN;
+      return Number(value.replace(/,/g, ''));
+  }
+
+  function formatResult(value) {
+      const magnitude = Math.abs(value);
+      return (magnitude > 0 && magnitude < 0.000001 || magnitude > 999999999)
+          ? value.toExponential(4) : Number(value.toPrecision(8)).toString();
+  }
+
   function calculate() {
       resultDisplay.classList.remove('error', 'preview', 'show', 'bounce');
-      const val = parseFloat(numIn.value);
+      const val = parseAmount(numIn.value);
       let srcUnitId = srcState.acceptedUnit; if (!srcUnitId && srcState.matches.length > 0) srcUnitId = srcState.matches[srcState.selectedIdx].unitId;
-      if (isNaN(val) || !srcUnitId) return;
+      if (!Number.isFinite(val)) {
+          if (numIn.value.trim()) {
+              resultDisplay.textContent = 'Enter a valid number (e.g. 1,000.5).';
+              resultDisplay.classList.add('error', 'show');
+          }
+          return;
+      }
+      if (!srcUnitId) return;
       let destUnitId = destState.acceptedUnit, isPreview = (!srcState.acceptedUnit || !destState.acceptedUnit);
       if (!destUnitId) {
           if (destState.matches.length > 0) { destUnitId = destState.matches[destState.selectedIdx].unitId; isPreview = true; } 
@@ -134,19 +169,28 @@ try { (function() {
           else return; 
       }
       if (!destUnitId || unitDB[srcUnitId].cat !== unitDB[destUnitId].cat) return;
-      const outVal = doMath(val, srcUnitId, destUnitId), formatted = (outVal < 0.000001 || outVal > 999999999) ? outVal.toExponential(4) : parseFloat(outVal.toPrecision(8)).toString();
-      resultDisplay.textContent = `${formatted} ${unitDB[destUnitId].display}`;
+      const outVal = doMath(val, srcUnitId, destUnitId), formatted = formatResult(outVal);
+      resultDisplay.textContent = `${formatted} ${unitDB[destUnitId].display}${unitDB[destUnitId].cat === "currency" ? " (estimate)" : ""}`;
       if (isPreview) resultDisplay.classList.add('preview'); resultDisplay.classList.add('show');
   }
 
   function commitToHistory() {
-      const val = parseFloat(numIn.value);
-      if (isNaN(val) || !srcState.acceptedUnit || !destState.acceptedUnit) return;
+      const val = parseAmount(numIn.value);
+      if (!Number.isFinite(val) || !srcState.acceptedUnit || !destState.acceptedUnit) return;
       const src = unitDB[srcState.acceptedUnit], dest = unitDB[destState.acceptedUnit];
       if (src.cat !== dest.cat) { resultDisplay.classList.remove('preview'); resultDisplay.textContent = `Hmm, mismatched categories.`; resultDisplay.classList.add('error', 'show', 'bounce'); return; }
-      const outVal = doMath(val, srcState.acceptedUnit, destState.acceptedUnit), formatted = (outVal < 0.000001 || outVal > 999999999) ? outVal.toExponential(4) : parseFloat(outVal.toPrecision(8)).toString();
+      const outVal = doMath(val, srcState.acceptedUnit, destState.acceptedUnit), formatted = formatResult(outVal);
       const item = document.createElement('div'); item.className = 'history-item';
-      item.innerHTML = `<span class="src-part">${numIn.value} ${srcState.input.value}</span><span class="equals">=</span><span class="dest-part">${formatted} ${destState.input.value}</span>`;
+      const srcPart = document.createElement('span');
+      srcPart.className = 'src-part';
+      srcPart.textContent = `${numIn.value} ${srcState.input.value}`;
+      const equals = document.createElement('span');
+      equals.className = 'equals';
+      equals.textContent = '=';
+      const destPart = document.createElement('span');
+      destPart.className = 'dest-part';
+      destPart.textContent = `${formatted} ${destState.input.value}${dest.cat === "currency" ? " (estimate)" : ""}`;
+      item.append(srcPart, equals, destPart);
       historyContainer.prepend(item);
       numIn.value = ''; srcState.input.value = ''; destState.input.value = ''; srcState.query = ''; destState.query = ''; srcState.acceptedUnit = null; destState.acceptedUnit = null;
       updateUI(srcState); updateUI(destState); updateMeasure(numIn, numMeasure, null); numIn.focus();
@@ -154,11 +198,11 @@ try { (function() {
   }
 
   numIn.addEventListener('input', () => {
-      let match = numIn.value.match(/^([-0-9.]+)([a-zA-Z$€£¥₹]+)$/);
-      if (match) { numIn.value = match[1]; srcState.input.value = match[2]; srcState.query = match[2]; srcState.matches = findMatches(srcState.query); srcState.input.focus(); updateUI(srcState); }
+      const match = numIn.value.match(/^([+-]?[\d,.]+(?:e[+-]?\d+)?)\s*([a-zA-Z°$€£¥₹]+)$/);
+      if (match && Number.isFinite(parseAmount(match[1])) && findMatches(match[2]).some(unit => unit.matchStr === match[2].toLowerCase())) { srcState.acceptedUnit = null; srcState.selectedIdx = 0; numIn.value = match[1]; srcState.input.value = match[2]; srcState.query = match[2]; srcState.matches = findMatches(srcState.query); srcState.input.focus(); updateUI(srcState); }
       updateMeasure(numIn, numMeasure, null); calculate();
   });
-  numIn.addEventListener('keydown', (e) => { if (e.key === 'Tab' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (numIn.value) srcState.input.focus(); } });
+  numIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (numIn.value) srcState.input.focus(); } });
   srcState.input.addEventListener('input', (e) => handleUnitInputEvent(e, srcState));
   srcState.input.addEventListener('keydown', (e) => handleUnitKeydown(e, srcState, destState.input, numIn, false));
   destState.input.addEventListener('input', (e) => handleUnitInputEvent(e, destState));

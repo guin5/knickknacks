@@ -4,45 +4,67 @@ import { createFsTipController } from './util.js';
 try { (function() {
   const big = document.getElementById('clockBig');
   const zoneEl = document.getElementById('clockZone');
+  const dateEl = document.getElementById('clockDate');
   const worldEl = document.getElementById('clockWorld');
   const tabClock = document.getElementById('tab-clock');
-  const z = [{l:'New York',t:'America/New_York'},{l:'London',t:'Europe/London'},{l:'Delhi',t:'Asia/Kolkata'},{l:'Tokyo',t:'Asia/Tokyo'}];
-
-  let localZoneLabel = '';
-  try { localZoneLabel = Intl.DateTimeFormat().resolvedOptions().timeZone.split('/').pop().replace(/_/g, ' '); } catch(e){}
-
+  const timeOptions = {hour:'2-digit', minute:'2-digit', hour12:true};
+  const zones = [
+    {l:'New York',t:'America/New_York'},
+    {l:'London',t:'Europe/London'},
+    {l:'Delhi',t:'Asia/Kolkata'},
+    {l:'Tokyo',t:'Asia/Tokyo'}
+  ].map(zone => ({
+    ...zone,
+    minuteFormat: new Intl.DateTimeFormat('en-US', {...timeOptions, timeZone: zone.t}),
+    secondFormat: new Intl.DateTimeFormat('en-US', {...timeOptions, timeZone: zone.t, second:'2-digit'})
+  }));
+  const localFormat = new Intl.DateTimeFormat('en-US', {...timeOptions, second:'2-digit'});
+  const dateFormat = new Intl.DateTimeFormat('en-US', {weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  const localZoneLabel = localFormat.resolvedOptions().timeZone.split('/').pop().replace(/_/g, ' ');
   const tipCtrl = createFsTipController(document.getElementById('clockFsTip'));
 
-  let enlarged = null; // null = showing local time big; otherwise a zone object from z
+  worldEl.innerHTML = zones.map((x,i) => `<div class="world-chip" data-idx="${i}" title="Click to enlarge"><span class="world-time"></span><span class="world-label">${x.l}</span></div>`).join('');
+  const worldTimes = worldEl.querySelectorAll('.world-time');
+  const timeNode = big.firstChild;
+  const ampmEl = big.querySelector('.ampm');
+  let enlarged = null;
+  let active = false, tickInterval, lastMinute = -1;
 
   function tk() {
-    const d = new Date();
+    const now = new Date();
+    const [time, period] = (enlarged?.secondFormat || localFormat).format(now).split(/\s+/);
+    timeNode.nodeValue = time;
+    ampmEl.textContent = period;
+    zoneEl.textContent = enlarged?.l || localZoneLabel;
 
-    if (enlarged) {
-      const parts = d.toLocaleTimeString('en-US', {timeZone: enlarged.t, hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:true}).split(' ');
-      big.innerHTML = parts[0] + '<span class="ampm">' + (parts[1]||'') + '</span>';
-      zoneEl.textContent = enlarged.l;
-    } else {
-      const h = d.getHours();
-      big.innerHTML = String(h%12||12).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')+'<span class="ampm">'+(h>=12?'PM':'AM')+'</span>';
-      zoneEl.textContent = localZoneLabel;
-    }
-
-    document.getElementById('clockDate').textContent = d.toLocaleDateString('en-US', {weekday:'long',month:'long',day:'numeric',year:'numeric'});
-    worldEl.innerHTML = z.map((x,i) => `<div class="world-chip" data-idx="${i}" title="Click to enlarge"><span class="world-time">${d.toLocaleTimeString('en-US',{timeZone:x.t,hour:'2-digit',minute:'2-digit',hour12:true})}</span><span class="world-label">${x.l}</span></div>`).join('');
+    const minute = Math.floor(now.getTime() / 60000);
+    if (minute === lastMinute) return;
+    lastMinute = minute;
+    dateEl.textContent = dateFormat.format(now);
+    zones.forEach((zone, i) => { worldTimes[i].textContent = zone.minuteFormat.format(now); });
   }
-  tk(); setInterval(tk, 1000);
-  tipCtrl.show();
+
+  function syncRefresh() {
+    clearInterval(tickInterval);
+    if (!active || document.hidden) return;
+    tk();
+    tickInterval = setInterval(tk, 1000);
+  }
+
+  window.addEventListener('toolchange', event => {
+    const entering = !active && event.detail === 'clock';
+    active = event.detail === 'clock';
+    if (entering) tipCtrl.show();
+    else if (!active) tipCtrl.hide();
+    syncRefresh();
+  });
+  document.addEventListener('visibilitychange', syncRefresh);
 
   big.addEventListener('click', (e) => {
     e.stopPropagation();
     if (document.fullscreenElement) return;
     tipCtrl.hide();
-    if (tabClock.classList.contains('simple-mode')) {
-      tabClock.classList.remove('simple-mode');
-    } else {
-      tabClock.classList.add('simple-mode');
-    }
+    tabClock.classList.toggle('simple-mode');
     enlarged = null;
     tk();
   });
@@ -58,7 +80,7 @@ try { (function() {
   worldEl.addEventListener('click', (e) => {
     const chip = e.target.closest('.world-chip');
     if (!chip) return;
-    enlarged = z[parseInt(chip.dataset.idx, 10)];
+    enlarged = zones[Number(chip.dataset.idx)];
     tabClock.classList.add('simple-mode');
     tk();
   });

@@ -2,23 +2,72 @@ import { createFsTipController } from './util.js';
 
 /* --- STOPWATCH --- */
 try { (function() {
-  let st=0, el=0, intv, run=false, laps=[];
+  let started = 0, elapsed = 0, interval, running = false, active = false, laps = [];
   const big = document.getElementById('swBig'), bTog = document.getElementById('swToggle'), lst = document.getElementById('swLaps');
   const tabSW = document.getElementById('tab-stopwatch');
   const tipCtrl = createFsTipController(document.getElementById('swFsTip'));
 
-  function fmt(ms) { const d=new Date(ms); return String(d.getUTCMinutes()).padStart(2,'0')+':'+String(d.getUTCSeconds()).padStart(2,'0')+'.'+String(Math.floor(d.getUTCMilliseconds()/10)).padStart(2,'0'); }
-  function tk() { el = Date.now()-st; big.textContent = fmt(el); }
-  bTog.addEventListener('click', () => {
-    if(run) { clearInterval(intv); run=false; bTog.textContent='Resume'; tipCtrl.hide(); }
-    else { st = Date.now()-el; intv=setInterval(tk, 47); run=true; bTog.textContent='Stop'; tipCtrl.show(); }
+  function fmt(ms) {
+    const totalSeconds = Math.floor(ms / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const pad = value => String(value).padStart(2, '0');
+    const clock = `${pad(Math.floor(totalSeconds / 60) % 60)}:${pad(totalSeconds % 60)}.${pad(Math.floor(ms / 10) % 100)}`;
+    return hours ? `${pad(hours)}:${clock}` : clock;
+  }
+
+  function currentElapsed() {
+    return running ? elapsed + performance.now() - started : elapsed;
+  }
+
+  function refresh() { big.textContent = fmt(currentElapsed()); }
+
+  function syncRefresh() {
+    clearInterval(interval);
+    if (!active || document.hidden) return;
+    refresh();
+    if (running) interval = setInterval(refresh, 47);
+  }
+
+  window.addEventListener('toolchange', event => {
+    active = event.detail === 'stopwatch';
+    syncRefresh();
   });
-  document.getElementById('swLap').addEventListener('click', () => { if(run){ laps.unshift(el); lst.innerHTML = laps.map((l,i) => `<div><span>Lap ${laps.length-i}</span><span>${fmt(l)}</span></div>`).join(''); } });
-  document.getElementById('swReset').addEventListener('click', () => { clearInterval(intv); run=false; el=0; laps=[]; bTog.textContent='Start'; big.textContent='00:00.00'; lst.replaceChildren(); tipCtrl.hide(); });
+  document.addEventListener('visibilitychange', syncRefresh);
+
+  bTog.addEventListener('click', () => {
+    if (running) {
+      elapsed = currentElapsed();
+      running = false;
+      bTog.textContent = 'Resume';
+      tipCtrl.hide();
+    } else {
+      started = performance.now();
+      running = true;
+      bTog.textContent = 'Stop';
+      tipCtrl.show();
+    }
+    syncRefresh();
+  });
+  document.getElementById('swLap').addEventListener('click', () => {
+    if (!running) return;
+    const lap = currentElapsed();
+    laps.unshift(lap);
+    lst.innerHTML = laps.map((l,i) => `<div><span>Lap ${laps.length-i}</span><span>${fmt(l)}</span></div>`).join('');
+    big.textContent = fmt(lap);
+  });
+  document.getElementById('swReset').addEventListener('click', () => {
+    running = false;
+    elapsed = 0;
+    laps = [];
+    bTog.textContent = 'Start';
+    lst.replaceChildren();
+    tipCtrl.hide();
+    syncRefresh();
+  });
   big.addEventListener('click', (e) => {
     e.stopPropagation();
     if (document.fullscreenElement) return;
-    if (run || tabSW.classList.contains('simple-mode')) { tabSW.classList.toggle('simple-mode'); tipCtrl.hide(); }
+    if (running || tabSW.classList.contains('simple-mode')) { tabSW.classList.toggle('simple-mode'); tipCtrl.hide(); }
   });
   tabSW.addEventListener('click', (e) => {
     if (tabSW.classList.contains('simple-mode') && e.target !== big && !e.target.closest('.time-controls, .controls-row')) {
