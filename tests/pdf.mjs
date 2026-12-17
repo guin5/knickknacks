@@ -44,6 +44,12 @@ try {
 
   const first = page.locator('.doc-card').first();
   const second = page.locator('.doc-card').last();
+  const toggle = first.locator('.doc-toggle');
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(await first.locator('.pages').isHidden(),true);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
   const aId = await first.getAttribute('data-doc-id');
   const bId = await second.getAttribute('data-doc-id');
   const transferred = page.locator(`.page-card[data-home-doc="${aId}"][data-page-idx="59"]`);
@@ -116,6 +122,16 @@ try {
   assert.deepEqual(actualText, expected.map(item => item.text));
   assert.match(await page.locator('#mrSizePreview').textContent(), /Output:.*bytes/);
   console.log('PDF regression passed: lazy previews, cross-file moves, removal/undo, cancellation, retry and 99-page output order.');
+  // Exercise the cooperative fallback with the same real reordered document.
+  await page.evaluate(()=>{window.Worker=undefined;});
+  const fallback = page.waitForEvent('download');
+  await page.locator('#mrExportBtn').click();
+  const copy = await PDFDocument.load(await readFile(await (await fallback).path()));
+  assert.deepEqual(copy.getPages().map(p=>p.getWidth()),expected.map(item=>item.width));
+  await page.locator('#mrFileInput').setInputFiles({name:'damaged.pdf',mimeType:'application/pdf',buffer:Buffer.from('bad')});
+  await page.getByText(/Could not add damaged.pdf/).waitFor();
+  await expectCount('.page-card',99);
+  await page.waitForSelector('#mrExportBtn:enabled');
   await saveCoverage(page);
 } finally {
   await browser.close();

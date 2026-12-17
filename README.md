@@ -61,3 +61,20 @@ SheetJS Community Edition 0.20.3 is vendored from https://cdn.sheetjs.com/xlsx-0
 The other generated libraries are copied or bundled by vendor.mjs from package-lock.json.
 FFmpeg core 0.12.10 is the single-threaded WebAssembly build from @ffmpeg/core. See https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v0.12.10 and vendor/licenses for notices.
 Speed uses Cloudflare network traffic only after Start Test. Sizes describe configured payloads, excluding protocol overhead. Alert state uses local storage when available.
+
+## Browser coverage and Fallow
+
+After installing dependencies and Chromium, run these commands from the checkout.
+
+```sh
+npm run build
+npm test
+npm run coverage
+npx fallow --coverage coverage/coverage-final.json --format json --quiet
+```
+
+The normal tests exercise the production site. Coverage runs the same four suites on a separate unminified build in `coverage/site`. Playwright records Chromium V8 counters before each reload and page close. Source maps associate the counters with application modules, and the runner merges the records into Istanbul JSON. No counters or source maps go into the production bundle. Regenerate coverage after changing the source.
+
+The percentages cover mapped page scripts. They exclude vendor libraries, test code, the separately running worker contexts and direct file-URL scripts. The PDF tests also force the main-thread fallback and verify the downloaded result. Fallow uses estimates for functions without an exact mapping. The full health report can still flag functions even when all tests pass.
+
+Fallow tracks the PDF export worker and scripts launched by the test runner as entry points. It excludes third-party and generated files. Its dependency exceptions match packages loaded through the asset paths in `vendor.mjs` plus the virtual `ffmpeg-worker-source` module defined by the build. Keep this list in sync when adding or removing copied libraries.

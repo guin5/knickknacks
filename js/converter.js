@@ -48,10 +48,18 @@ try { (function() {
   function checkPixels(w,h) {
     if (w*h > MAX_RASTER_MP*1e6) throw new Error('Image exceeds the '+MAX_RASTER_MP+' MP limit.');
   }
+  function checkJpeg(v) {
+    const u = i => v.getUint8(i);
+    for (let i=2;i+9<v.byteLength && u(i)===255;) {
+      if ([192,193,194,195].includes(u(i+1))) return checkPixels(v.getUint16(i+5),v.getUint16(i+7));
+      if (u(i+1)===218) break;
+      i+=2+v.getUint16(i+2);
+    }
+  }
+
   async function checkHeader(file) {
     const v = new DataView(await file.slice(0,65536).arrayBuffer());
     if (v.byteLength < 26) return;
-    const u = i => v.getUint8(i);
     switch (v.getUint16(0)) {
       case 0x8950: return checkPixels(v.getUint32(16),v.getUint32(20));
       case 0x4749: return checkPixels(v.getUint16(6,true),v.getUint16(8,true));
@@ -61,11 +69,7 @@ try { (function() {
           checkPixels(1+(v.getUint32(24,true)&0xffffff),1+(v.getUint32(26,true)>>>8));
         break;
       case 0xffd8:
-        for (let i=2;i+9<v.byteLength && u(i)===255;) {
-          if ([192,193,194,195].includes(u(i+1))) return checkPixels(v.getUint16(i+5),v.getUint16(i+7));
-          if (u(i+1)===218) break;
-          i+=2+v.getUint16(i+2);
-        }
+        return checkJpeg(v);
     }
   }
   async function getBitmap(f) {
@@ -213,6 +217,19 @@ try { (function() {
     return new Blob([await doc.save()],{type:'application/pdf'});
   }
 
+  function showSheetOptions(state, wb) {
+    const select=state.select=document.createElement('select');
+    select.setAttribute('aria-label','CSV sheets');
+    select.add(new Option('All sheets (ZIP)','-1'));
+    wb.SheetNames.forEach((name,i)=>select.add(new Option(name,i)));
+    select.onchange=()=>{
+      state.results.delete('csv');
+      acts.querySelector('[data-fmt=csv] span').textContent='';
+    };
+    select.disabled = state.pending.has('csv');
+    acts.prepend(select);
+  }
+
   async function parse(state) {
     const {file,ext,signal} = state;
     if (RASTER.includes(ext)) {
@@ -228,15 +245,7 @@ try { (function() {
       const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
       signal.throwIfAborted();
       if (wb.SheetNames.length>1 && !state.select) {
-        const select=state.select=document.createElement('select');
-        select.setAttribute('aria-label','CSV sheets');
-        select.add(new Option('All sheets (ZIP)','-1'));
-        wb.SheetNames.forEach((name,i)=>select.add(new Option(name,i)));
-        select.onchange=()=>{
-          state.results.delete('csv');
-          acts.querySelector('[data-fmt=csv] span').textContent='';
-        };
-        acts.prepend(select);
+        showSheetOptions(state, wb);
       }
       return wb;
     }
@@ -251,11 +260,21 @@ try { (function() {
     signal.throwIfAborted();
     if (RASTER.includes(ext)) return rasterTo(fmt,data);
     if (ext==='xlsx') return spreadsheet(data,fmt,Number(state.select?.value ?? -1));
-    let text=data;
-    if (ext==='pdf') text=data.map((p,i)=> (fmt==='md'?'## Page '+(i+1)+'\n\n':'Page '+(i+1)+'\n--------------------\n')+p).join('\n\n');
-    if (['html','htm','docx'].includes(ext)) text=fmt==='md'?await toMd(data):stripHtml(data);
-    if (fmt==='pdf') return textToPdf(text);
-    return new Blob([text],{type:fmt==='md'?'text/markdown':'text/plain'});
+    const text = await convertText(ext, data, fmt);
+    if (fmt === 'pdf') return textToPdf(text);
+    return new Blob([text], {type: fmt === 'md' ? 'text/markdown' : 'text/plain'});
+  }
+
+  async function convertText(ext, data, fmt) {
+    if (ext === 'pdf') {
+      return data.map((page, i) => {
+        const title = 'Page ' + (i + 1);
+        const header = fmt === 'md' ? '## ' + title + '\n\n' : title + '\n--------------------\n';
+        return header + page;
+      }).join('\n\n');
+    }
+    if (['html', 'htm', 'docx'].includes(ext)) return fmt === 'md' ? toMd(data) : stripHtml(data);
+    return data;
   }
 
   async function downloadVideo(fmt) {
@@ -299,14 +318,48 @@ try { (function() {
     }
   }
 
-  async function setFile(f) {
-    const version = ++fileVersion;
+  function clearSelection(f) {
     videoJob?.abort();
     videoJob = null;
     videoRetry = null;
-    session?.controller.abort(); session?.bitmap?.close(); session = null; curr = f; clearError();
+    session?.controller.abort();
+    session?.bitmap?.close();
+    session = null;
+    curr = f;
+    clearError();
     acts.replaceChildren();
     setToolStatus('cv');
+  }
+
+  async function detectType(file) {
+    const ext = getExt(file.name);
+    if (VIDEO.includes(ext) || file.type.startsWith('video/')) return null;
+    if (targetsFor(ext).length) return ext;
+    const head = (await file.slice(0, 512).text()).trim().toLowerCase();
+    return /^<!doctype html|<html|<\?xml/.test(head) ? 'html' : ext;
+  }
+
+  function showTargets(file, ext) {
+    if (ext === null) {
+      acts.innerHTML = videoTargets.map(({fmt,label}) =>
+        `<button type="button" class="format-btn" data-video-format="${fmt}">${label}</button>`).join('');
+      return;
+    }
+    const targets = targetsFor(ext);
+    if (!targets.length) {
+      showError('Unsupported file type' + (ext ? ` (.${ext})` : '') + '.');
+      return;
+    }
+    const controller = new AbortController();
+    session = {file, ext, controller, signal: controller.signal, results: new Map(), pending: new Set(), errors: new Map()};
+    acts.innerHTML = targets.map(({fmt,label}) =>
+      `<button class="format-btn" data-fmt="${fmt}">${ext==='docx'&&fmt==='pdf'?'PDF (text only)':label}<span class="fmt-size"></span></button>`).join('');
+    if (targets.length > 1) acts.insertAdjacentHTML('beforeend','<button class="format-btn" data-all>Calculate all sizes</button>');
+  }
+
+  async function setFile(f) {
+    const version = ++fileVersion;
+    clearSelection(f);
     if (!f) { info.hidden = true; setFileToolBusy('cv', false); return; }
     setFileToolBusy('cv', true);
     try {
@@ -318,25 +371,9 @@ try { (function() {
       setToolStatus('cv', `Reading ${f.name}…`);
       await yieldToBrowser();
       if (version !== fileVersion) return;
-      let ext = getExt(f.name);
-      if (VIDEO.includes(ext) || f.type.startsWith('video/')) {
-        acts.innerHTML = videoTargets.map(({ fmt, label }) =>
-          `<button type="button" class="format-btn" data-video-format="${fmt}">${label}</button>`).join('');
-        setToolStatus('cv');
-        return;
-      }
-      if (!targetsFor(ext).length) {
-        const head = (await f.slice(0, 512).text()).trim().toLowerCase();
-        if (/^<!doctype html|<html|<\?xml/.test(head)) ext = 'html';
-      }
+      const ext = await detectType(f);
       if (version !== fileVersion) return;
-      const targets = targetsFor(ext);
-      if (!targets.length) { setToolStatus('cv'); showError('Unsupported file type' + (ext ? ` (.${ext})` : '') + '.'); return; }
-      const controller = new AbortController();
-      session = {file:f,ext,controller,signal:controller.signal,results:new Map(),pending:new Map(),errors:new Map()};
-      acts.innerHTML = targets.map(({fmt,label}) =>
-        `<button class="format-btn" data-fmt="${fmt}">${ext==='docx'&&fmt==='pdf'?'PDF (text only)':label}<span class="fmt-size"></span></button>`).join('');
-      if (targets.length>1) acts.insertAdjacentHTML('beforeend','<button class="format-btn" data-all>Calculate all sizes</button>');
+      showTargets(f, ext);
       setToolStatus('cv');
     } catch (error) {
       if (version===fileVersion) { setToolStatus('cv'); showError(error.message); }
@@ -357,29 +394,38 @@ try { (function() {
     else setToolStatus('cv','Ready to download',{state:'success'});
   }
 
+  function downloadResult(state, blob, fmt) {
+    const suffix=blob.type==='application/zip'?'zip':fmt==='jpeg'?'jpg':fmt;
+    triggerDownload(blob,state.file.name.replace(/\.[^.]+$/,'')+'.'+suffix);
+  }
+
+  function outputFor(state, fmt) {
+    if (state.results.has(fmt)) return state.results.get(fmt);
+    if (!RASTER.includes(state.ext)) return produce(state, fmt);
+    // A failed encode must not block the next format or keep another canvas alive.
+    const previous = state.queue || Promise.resolve();
+    state.queue = previous.catch(() => {}).then(() => {
+      state.signal.throwIfAborted();
+      return produce(state, fmt);
+    });
+    return state.queue;
+  }
+
   async function request(state,fmt,download) {
     if (state!==session) return;
     const button=acts.querySelector('[data-fmt="'+fmt+'"]');
     if (state.pending.has(fmt)) return;
     state.errors.delete(fmt);
     button.disabled=true;
-    state.pending.set(fmt,true);
+    state.pending.add(fmt);
     update(state);
     try {
-      let blob=state.results.get(fmt);
-      if (!blob) {
-        if (RASTER.includes(state.ext)) {
-          const previous=state.queue || Promise.resolve();
-          state.queue=previous.catch(()=>{}).then(()=>{state.signal.throwIfAborted();return produce(state,fmt);});
-          blob=await state.queue;
-        } else blob=await produce(state,fmt);
-      }
+      const blob = await outputFor(state, fmt);
       if (state!==session) return;
       state.results.set(fmt,blob);
       button.querySelector('span').textContent=' · '+formatBytes(blob.size);
       if (download) {
-        const suffix=blob.type==='application/zip'?'zip':fmt==='jpeg'?'jpg':fmt;
-        triggerDownload(blob,state.file.name.replace(/\.[^.]+$/,'')+'.'+suffix);
+        downloadResult(state, blob, fmt);
       }
     } catch (error) {
       state.errors.set(fmt,{message:error.message || 'Conversion failed.',download});
@@ -399,17 +445,15 @@ try { (function() {
     else if (session) for (const [fmt,error] of [...session.errors]) request(session,fmt,error.download);
   });
 
-  acts.addEventListener('click', e => {
-    const videoButton = e.target.closest('button[data-video-format]');
-    if (videoButton && !videoButton.disabled) {
-      downloadVideo(videoButton.dataset.videoFormat);
-      return;
-    }
+  acts.addEventListener('click', function chooseFormat(event) {
+    const button = event.target.closest('button');
+    if (!button || button.disabled) return;
+    const {videoFormat, fmt} = button.dataset;
+    if (videoFormat) return downloadVideo(videoFormat);
     if (!session) return;
-    const btn=e.target.closest('button');
-    if (!btn || btn.disabled) return;
-    if (btn.hasAttribute('data-all')) {
-      for (const target of targetsFor(session.ext)) request(session,target.fmt,false);
-    } else if (btn.dataset.fmt) request(session,btn.dataset.fmt,true);
+    if (fmt) return request(session, fmt, true);
+    if (button.hasAttribute('data-all')) {
+      for (const target of targetsFor(session.ext)) request(session, target.fmt, false);
+    }
   });
 })(); } catch (e) { console.error('Convert files failed to init', e); throw e; }

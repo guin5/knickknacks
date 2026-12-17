@@ -18,17 +18,21 @@ const server=createServer(async(req,res)=>{
   }catch{res.writeHead(404);res.end();}
 });
 const preview=process.argv.includes('--serve');
+const defaults=['integration','pdf','reader','tools'];
+const args=process.argv.slice(2);
+const suites=(!measure && args.length)?args:defaults;
+
+async function runSuite(name) {
+  console.log('Testing',name);
+  const code=await new Promise(done=>spawn(process.execPath,['tests/'+name+'.mjs'],{stdio:'inherit'}).once('exit',done));
+  if(code!==0)process.exitCode=1;
+}
 server.listen(preview?8176:0,'127.0.0.1',async()=>{
   process.env.BASE_URL='http://127.0.0.1:'+server.address().port+'/knickknacks/';
   console.log(process.env.BASE_URL);
   if(preview)return;
-  const args=process.argv.slice(2);
-  const suites=(!measure && args.length)?args:['integration','pdf','reader','tools'];
-  for(const name of suites){
-    console.log('Testing',name);
-    const code=await new Promise(done=>spawn(process.execPath,['tests/'+name+'.mjs'],{stdio:'inherit'}).once('exit',done));
-    if(code!==0)process.exitCode=1;
-  }
+  for (const name of suites) await runSuite(name);
   server.close();
-  if(measure && !process.exitCode) await (await import('./coverage.mjs')).mergeCoverage(suites);
+  if(process.exitCode) return;
+  if(measure) await (await import('./coverage.mjs')).mergeCoverage(suites);
 });

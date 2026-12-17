@@ -211,6 +211,10 @@ try { (function() {
       return;
     }
     if (!visibleCards.has(card) || !card.isConnected) return;
+    await drawThumbnail(card, preview);
+  }
+
+  async function drawThumbnail(card, preview) {
     let page;
     let canvas;
     try {
@@ -223,15 +227,7 @@ try { (function() {
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
       if (!blob || !visibleCards.has(card) || !card.isConnected) return;
-      const img = document.createElement('img');
-      img.src = URL.createObjectURL(blob);
-      img.alt = `Page ${card.dataset.origNum}`;
-      img.style.height = '132px';
-      img.style.objectFit = 'contain';
-      card.querySelector('.pdf-page-preview').prepend(img);
-      card.querySelector('.page-ellipsis').hidden = true;
-      card.classList.remove('page-placeholder');
-      card.classList.add('has-thumb');
+      attachThumbnail(card, blob);
     } catch {
       // A page that cannot be rendered can still be moved and exported.
       if (card.isConnected) card.dataset.previewFailed = 'true';
@@ -241,11 +237,27 @@ try { (function() {
     }
   }
 
+  function attachThumbnail(card, blob) {
+    const img = document.createElement('img');
+    img.src = URL.createObjectURL(blob);
+    img.alt = `Page ${card.dataset.origNum}`;
+    img.style.height = '132px';
+    img.style.objectFit = 'contain';
+    card.querySelector('.pdf-page-preview').prepend(img);
+    card.querySelector('.page-ellipsis').hidden = true;
+    card.classList.remove('page-placeholder');
+    card.classList.add('has-thumb');
+  }
+
+  function needsPreview(card) {
+    return card.isConnected && !rendering.has(card) && !card.dataset.previewFailed && !card.querySelector('img');
+  }
+
   function pumpPreviews() {
     if (previewBlocked) return;
     for (const card of visibleCards) {
       if (rendering.size >= MAX_PREVIEWS) return;
-      if (!card.isConnected || rendering.has(card) || card.dataset.previewFailed || card.querySelector('img')) continue;
+      if (!needsPreview(card)) continue;
       rendering.add(card);
       renderThumbnail(card).finally(() => {
         rendering.delete(card);
@@ -434,7 +446,7 @@ try { (function() {
     if (outputBytes !== null) el.textContent += ` · Output: ${formatBytes(outputBytes)} (${outputBytes.toLocaleString()} bytes)`;
   }
 
-  docList.addEventListener('click', e => {
+  docList.addEventListener('click', function editPages(e) {
     const target = e.target.closest('[data-action]');
     if (!target || busy) return;
     if (target.classList.contains('pdf-move')) {
@@ -468,7 +480,35 @@ try { (function() {
     updateDependencyStatus();
   });
 
-  wireDropzone(document.getElementById('mrDropzone'), document.getElementById('mrFileInput'), document.getElementById('mrBrowseBtn'), async files => {
+  async function addSource(file) {
+    if (retainedBytes() + file.size > MAX_MERGE_MB * 1024 * 1024) {
+      throw new Error(`Combined original files must be at most ${MAX_MERGE_MB} MB.`);
+    }
+    const srcPdf = await PDFLib.PDFDocument.load(await file.arrayBuffer());
+    const numPages = srcPdf.getPageCount();
+    if (!numPages || retainedPageCount() + numPages > MAX_PAGES) {
+      throw new Error(`Choose PDFs with a combined total of 1–${MAX_PAGES.toLocaleString()} pages.`);
+    }
+    const id = 'd' + Math.random().toString(36).slice(2);
+    sources[id] = { file, numPages, previewPromise: null, previewTask: null };
+    const pages = Array.from({ length: numPages }, (_, index) => ({ homeDocId: id, pageIdx: index, origNum: index + 1 }));
+    const doc = { id, name: file.name, size: file.size, expanded: true, pages };
+    documents = [...documents, doc];
+    renderDoc(doc);
+  }
+
+  function finishImport(added, total) {
+    syncMoveButtons();
+    if (added) outputBytes = null;
+    updateSizePreview();
+    if (!added) return setToolStatus('mr');
+    const skipped = total > added ? '; ' + (total - added) + ' Skipped' : '';
+    const count = added === 1 ? '1 PDF' : added + ' PDFs';
+    setToolStatus('mr', count + ' Added' + skipped, {state: 'success'});
+    loadDrag();
+  }
+
+  wireDropzone(document.getElementById('mrDropzone'), document.getElementById('mrFileInput'), document.getElementById('mrBrowseBtn'), async function importFiles(files) {
     if (busy) return;
     const pdfFiles = Array.from(files).filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
     if (!pdfFiles.length) { showMrError('Choose a PDF file to merge or reorder.'); return; }
@@ -481,33 +521,14 @@ try { (function() {
         setToolStatus('mr', `Reading ${file.name}… (${completed + 1}/${pdfFiles.length})`, { value: completed, max: pdfFiles.length });
         await yieldToBrowser();
         try {
-          if (retainedBytes() + file.size > MAX_MERGE_MB * 1024 * 1024) {
-            throw new Error(`Combined original files must be at most ${MAX_MERGE_MB} MB.`);
-          }
-          const srcPdf = await PDFLib.PDFDocument.load(await file.arrayBuffer());
-          const numPages = srcPdf.getPageCount();
-          if (!numPages || retainedPageCount() + numPages > MAX_PAGES) {
-            throw new Error(`Choose PDFs with a combined total of 1–${MAX_PAGES.toLocaleString()} pages.`);
-          }
-          const id = 'd' + Math.random().toString(36).slice(2);
-          sources[id] = { file, numPages, previewPromise: null, previewTask: null };
-          const pages = Array.from({ length: numPages }, (_, index) => ({ homeDocId: id, pageIdx: index, origNum: index + 1 }));
-          const doc = { id, name: file.name, size: file.size, expanded: true, pages };
-          documents = [...documents, doc];
-          renderDoc(doc);
+          await addSource(file);
           added++;
         } catch (e) {
           showMrError(`Could not add ${file.name}: ${e.message || e}`);
         }
         completed++;
       }
-      syncMoveButtons();
-      if (added) outputBytes = null;
-      updateSizePreview();
-      if (added) {
-        setToolStatus('mr', `${added} PDF${added === 1 ? '' : 's'} Added${added < pdfFiles.length ? `; ${pdfFiles.length - added} Skipped` : ''}`, { state: 'success' });
-        loadDrag();
-      } else setToolStatus('mr');
+      finishImport(added, pdfFiles.length);
     } finally {
       setBusy(false);
     }
@@ -544,28 +565,33 @@ try { (function() {
     exportJob.cancel?.();
   });
 
-  btn.addEventListener('click', async () => {
-    if (busy || !totalPages()) return;
-    if (mrErr) mrErr.hidden = true;
+  async function exportPages(job) {
     const ordered = documents.flatMap(doc => doc.pages);
     const inputs = Object.fromEntries(Object.entries(sources).map(([id, source]) => [id, source.file]));
-    const job = { cancelled: false };
-    exportJob = job;
     const checkCancelled = () => {
       if (job.cancelled) throw new DOMException('Merge cancelled', 'AbortError');
     };
     const progress = completed => setToolStatus('mr', completed === null ? 'Preparing Download…' : `Merging Pages… (${completed}/${ordered.length})`, { value: completed, max: ordered.length });
+    progress(0);
+    await yieldToBrowser();
+    checkCancelled();
+    const bytes = location.protocol === 'file:' || typeof Worker === 'undefined'
+      ? await mergePdfPages(PDFLib, inputs, ordered, { progress, yieldControl: yieldToBrowser, checkCancelled })
+      : await runWorker(job, inputs, ordered, progress);
+    checkCancelled();
+    return bytes;
+  }
+
+  btn.addEventListener('click', async function downloadMergedPdf() {
+    if (busy || !totalPages()) return;
+    if (mrErr) mrErr.hidden = true;
+    const job = { cancelled: false };
+    exportJob = job;
     setBusy(true);
     btn.textContent = 'Merging…';
     cancelButton.hidden = false;
-    progress(0);
     try {
-      await yieldToBrowser();
-      checkCancelled();
-      const bytes = location.protocol === 'file:' || typeof Worker === 'undefined'
-        ? await mergePdfPages(PDFLib, inputs, ordered, { progress, yieldControl: yieldToBrowser, checkCancelled })
-        : await runWorker(job, inputs, ordered, progress);
-      checkCancelled();
+      const bytes = await exportPages(job);
       outputBytes = bytes.length;
       updateSizePreview();
       triggerDownload(new Blob([bytes], { type: 'application/pdf' }), 'merged.pdf');

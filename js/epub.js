@@ -491,7 +491,7 @@ function createReadingRendition(currentBook) {
   rendition.on('relocated', currentLocation => updateLocation(currentBook, currentLocation));
   rendition.on('keydown', handleKeydown);
   rendition.on('click', handlePageClick);
-  rendition.on('rendered', (section, view) => {
+  rendition.on('rendered', function labelRenderedFrame(section, view) {
     view.iframe?.setAttribute('title', metadata.title || 'EPUB book');
     // Leave room to align the last chapter at the top even when it is shorter than the screen.
     if (!paged && section.index === readingSections(currentBook).at(-1)?.index) view.element.classList.add('epub-final-section');
@@ -803,7 +803,7 @@ function openOptions(trigger, panel) {
 }
 contentsToggle.addEventListener('click', () => openOptions(contentsToggle, 'contents'));
 searchToggle.addEventListener('click', () => openOptions(searchToggle, 'search'));
-document.addEventListener('pointerdown', event => {
+document.addEventListener('pointerdown', function dismissOutsidePanels(event) {
   if (appearance.open && !appearance.contains(event.target)) appearance.open = false;
   if (options.open && !options.contains(event.target) && !contentsToggle.contains(event.target) && !searchToggle.contains(event.target)) options.close();
 });
@@ -975,7 +975,7 @@ function saveBookmark(item) {
 }
 
 bookmarkButton.addEventListener('click', toggleBookmark);
-bookmarkList.addEventListener('click', event => {
+bookmarkList.addEventListener('click', function handleBookmarkClick(event) {
   const button = event.target.closest('button[data-bookmark-action]');
   if (!button || busy) return;
   const item = bookmarks.find(mark => mark.cfi === button.dataset.cfi);
@@ -998,7 +998,7 @@ function indexChapter(currentBook, section) {
   if (cache.has(section.index)) return cache.get(section.index);
   // Load a detached copy of the chapter so indexing never unloads or modifies
   // the section currently being displayed by the reading rendition.
-  const pending = currentBook.load(section.url).then(doc => {
+  const pending = currentBook.load(section.url).then(function indexDocument(doc) {
     const walker = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT);
     const nodes = [];
     const parts = [];
@@ -1097,7 +1097,7 @@ async function searchChapters(currentBook, matchesQuery, generation) {
   return { total, skipped };
 }
 
-searchForm.addEventListener('submit', async event => {
+searchForm.addEventListener('submit', async function searchBook(event) {
   event.preventDefault();
   const query = searchInput.value.trim();
   if (!query || !book) return;
@@ -1140,7 +1140,7 @@ async function removeRecentBook(id) {
   (recentList.querySelector('button') || document.getElementById('epubBrowseBtn')).focus();
 }
 
-recentList.addEventListener('click', async event => {
+recentList.addEventListener('click', async function handleRecentClick(event) {
   const button = event.target.closest('button');
   if (!button || busy) return;
   if (button.dataset.removeBook) {

@@ -60,7 +60,19 @@ assert.match((await convert('md')).toString(),/^## Page 1/);
 const wb=XLSX.utils.book_new(),cells=[['Atlanta, GA','"Hi"','two\nlines']];
 for(const name of ['Alpha','Beta']) XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(cells),name);
 await upload('sheets.xlsx',XLSX.write(wb,{type:'buffer',bookType:'xlsx'}));
-const zip=await JSZip.loadAsync(await convert('csv'));
+// Freeze the ZIP dependency while the initial workbook parse creates the sheet picker.
+let releaseZip;
+const pendingZip=new Promise(resolve=>{releaseZip=resolve;});
+await page.route('**/vendor/jszip.min.js',async route=>{
+  await pendingZip;
+  await route.continue();
+},{times:1});
+const downloading=convert('csv');
+await page.waitForSelector('#cvActions select');
+assert.equal(await page.isDisabled('#cvActions select'),true);
+releaseZip();
+const zip=await JSZip.loadAsync(await downloading);
+assert.equal(await page.isEnabled('#cvActions select'),true);
 assert.equal(Object.keys(zip.files).length,2);
 await page.selectOption('#cvActions select','1');
 const csv=(await convert('csv')).toString();
@@ -82,6 +94,10 @@ docx.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformat
 await upload('document.docx',await docx.generateAsync({type:'nodebuffer'}));
 assert.match(await page.innerText('[data-fmt=pdf]'),/text only/);
 assert.match((await convert('txt')).toString(),/Test document/);
+await page.setInputFiles('#cvFileInput',{name:'unsupported.bin',mimeType:'application/octet-stream',buffer:Buffer.from('invalid')});
+await page.getByText(/Unsupported file type/).waitFor();
+assert.equal(await page.locator('#cvActions button').count(),0);
+assert.equal(await page.locator('#cvStatus').isHidden(),true);
 const huge=Buffer.alloc(32);
 huge.writeUInt16BE(0x8950);huge.writeUInt32BE(50000,16);huge.writeUInt32BE(50000,20);
 await upload('large.png',huge,'image/png');
@@ -92,6 +108,9 @@ await upload('small.png',Buffer.from(await page.evaluate(()=>document.createElem
 await page.click('[data-all]');
 await page.waitForSelector('[data-all]:enabled');
 assert.equal((await convert('webp')).toString('ascii',8,12),'WEBP');
+const jpeg=await convert('jpeg');
+await upload('roundtrip.jpg',jpeg,'image/jpeg');
+assert.equal((await convert('png')).toString('hex',0,4),'89504e47');
 const video=await readFile('tests/clip.webm');
 await upload('clip.webm',video,'video/webm');
 for(const fmt of ['mp4','webm','mp3']){

@@ -22,6 +22,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run build
       - run: npm test
+      - run: npm run coverage
+      - run: npx fallow --coverage coverage/coverage-final.json --format json --quiet
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
         with:

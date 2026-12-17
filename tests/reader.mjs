@@ -158,7 +158,17 @@ try {
   assert.equal(await page.locator('.epub-bookmark-open').getAttribute('data-cfi'), bookmark.cfi);
   await page.locator('.epub-bookmark-open').click();
   await page.waitForFunction(() => document.querySelector('#epubBookmarkBtn').getAttribute('aria-pressed') === 'true');
-  console.log('Bookmark close, reload, reopen and jump passed.');
+  await page.setViewportSize({width:820,height:740});
+  await page.waitForFunction(()=>document.querySelector('#epubViewport').getAttribute('aria-busy')==='false' &&
+    document.querySelector('#epubBookmarkBtn').getAttribute('aria-pressed')==='true');
+  await page.locator('#epubContentsBtn').click();
+  await page.locator('.epub-bookmark-remove').click();
+  assert.equal(await page.locator('.epub-bookmark-open').count(),0);
+  await page.keyboard.press('Escape');
+  await page.locator('#epubCloseBtn').click();
+  await page.locator('.epub-recent-remove').click();
+  await page.locator('.epub-recent-open').waitFor({state:'detached'});
+  console.log('Bookmark close, reload, reopen, jump and removal passed.');
   await saveCoverage(page);
 } finally {
   await browser.close();

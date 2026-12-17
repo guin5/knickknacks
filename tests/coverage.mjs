@@ -17,21 +17,23 @@ export async function reloadPage(page) {
   await page.reload();
 }
 
+async function mapScript(script) {
+  const file = resolve('coverage/site/js', basename(script.url));
+  const sourceMap = JSON.parse(await readFile(file+'.map','utf8'));
+  const converter = v8ToIstanbul(file, 0, {source:script.source, sourceMap:{sourcemap:sourceMap}});
+  await converter.load();
+  converter.applyCoverage(script.functions);
+  for (const [path, data] of Object.entries(converter.toIstanbul())) {
+    if (path.startsWith(resolve('js') + sep)) map.addFileCoverage(data);
+  }
+  converter.destroy();
+}
+
 export async function saveCoverage(page) {
   if (!enabled) return;
   const scripts = await page.coverage.stopJSCoverage();
-  for (const script of scripts) {
-    if (!script.url.startsWith(process.env.BASE_URL + 'js/')) continue;
-    const file = resolve('coverage/site/js', basename(script.url));
-    const sourceMap = JSON.parse(await readFile(file+'.map','utf8'));
-    const converter = v8ToIstanbul(file, 0, {source:script.source, sourceMap:{sourcemap:sourceMap}});
-    await converter.load();
-    converter.applyCoverage(script.functions);
-    for (const [path, data] of Object.entries(converter.toIstanbul())) {
-      if (path.startsWith(resolve('js') + sep)) map.addFileCoverage(data);
-    }
-    converter.destroy();
-  }
+  const application = scripts.filter(script => script.url.startsWith(process.env.BASE_URL + 'js/'));
+  for (const script of application) await mapScript(script);
   if (!map.files().length) throw new Error('No application coverage for '+process.argv[1]);
   await writeFile('coverage/'+basename(process.argv[1])+'.json', JSON.stringify(map));
 }
