@@ -60,6 +60,9 @@ try {
     await page.waitForFunction(() => /result|could not/i.test(document.querySelector('#epubSearchStatus').textContent));
     return { duration: Date.now() - started, count: await page.locator('.epub-search-result').count() };
   };
+  await page.locator('#epubSearchInput').press('Escape');
+  await page.locator('#epubSearchInput').waitFor({state:'hidden'});
+  await page.locator('#epubSearchBtn').click();
   const cold = await runSearch('indexneedle');
   const repeated = await runSearch('indexneedle');
   assert.equal(cold.count, 12);
@@ -91,6 +94,9 @@ try {
   await goToStart();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const sequentialStart = await position();
+  await page.keyboard.press('Control+ArrowRight');
+  await page.waitForTimeout(100);
+  assert.equal(await position(), sequentialStart);
   const sequential = [];
   for (let i = 0; i < 6; i++) {
     const before = await position();
@@ -139,6 +145,10 @@ try {
   await page.locator('#epubBookmarkBtn').click();
   assert.equal(await page.locator('#epubBookmarkBtn').getAttribute('aria-pressed'), 'true');
   const bookmark = await page.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(key => key.startsWith('knickknacks-epub-bookmark:')))));
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(key => key.startsWith('knickknacks-epub-bookmark:'));
+    localStorage.setItem(key + '-broken', '{');
+  });
   await page.locator('#epubCloseBtn').click();
   await reloadPage(page);
   await page.locator('.epub-recent-open').first().click();

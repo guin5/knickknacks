@@ -1,5 +1,5 @@
 import { addAlertStatus, enableAudioOnInteraction, ensureAudioContext, notifyAlert, playBeep, readAlertState, requestAlertPermission, saveAlertState } from './audio.js';
-import { createFsTipController } from './util.js';
+import { createFsTipController, wireTimeInput } from './util.js';
 
 /* --- ALARM --- */
 try { (function() {
@@ -8,13 +8,7 @@ try { (function() {
     const setStatus = addAlertStatus(document.getElementById('tab-alarm'), 'alarm');
     const tipCtrl = createFsTipController(document.getElementById('alarmFsTip'));
 
-    [h, m].forEach(inp => {
-        inp.addEventListener('blur', () => {
-            if (!inp.value) inp.value = '00';
-            else if (Number.isInteger(inp.valueAsNumber)) inp.value = String(inp.valueAsNumber).padStart(2, '0');
-        });
-        inp.addEventListener('input', () => { if(inp.value.length > 2) inp.value = inp.value.slice(-2); });
-    });
+    [h, m].forEach(wireTimeInput);
 
     function updateMode(nextMode) {
         mode = nextMode;

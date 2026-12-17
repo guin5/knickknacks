@@ -96,15 +96,20 @@ function showError(message = '') {
 
 function updateControls() {
   const controlsBusy = busy && !pageTurning;
-  for (const chapter of chapters.querySelectorAll("button")) chapter.disabled = controlsBusy || !rendition;
-  fontFamily.disabled = controlsBusy || !rendition;
-  theme.disabled = controlsBusy || !rendition;
-  textWidth.disabled = controlsBusy || !rendition || layout !== 'scroll';
-  alignment.disabled = controlsBusy || !rendition;
+  const disabled = controlsBusy || !rendition;
+  for (const chapter of chapters.querySelectorAll('button')) chapter.disabled = disabled;
+  for (const control of [fontFamily, theme, alignment, layoutButton]) control.disabled = disabled;
+  textWidth.disabled = disabled || layout !== 'scroll';
   close.disabled = controlsBusy;
-  bookmarkButton.disabled = controlsBusy || !rendition || !location?.start?.cfi;
+  bookmarkButton.disabled = disabled || !location?.start?.cfi;
+  smaller.disabled = disabled || fontSize <= 80;
+  larger.disabled = disabled || fontSize >= 200;
+  recentList.querySelectorAll('button').forEach(button => { button.disabled = controlsBusy; });
   updateBookmarkState();
-  layoutButton.disabled = controlsBusy || !rendition;
+  updateLayoutLabel();
+}
+
+function updateLayoutLabel() {
   const labels = { scroll: 'Continuous scroll', single: 'One page', spread: 'Two pages' };
   const next = { scroll: 'single', single: 'spread', spread: 'scroll' };
   const layoutLabel = 'Layout: ' + labels[layout] + '. Switch to ' + labels[next[layout]].toLowerCase();
@@ -113,9 +118,6 @@ function updateControls() {
   layoutButton.querySelectorAll('[data-layout-icon]').forEach(icon => {
     icon.toggleAttribute('hidden', icon.dataset.layoutIcon !== layout);
   });
-  smaller.disabled = controlsBusy || !rendition || fontSize <= 80;
-  larger.disabled = controlsBusy || !rendition || fontSize >= 200;
-  recentList.querySelectorAll('button').forEach(button => { button.disabled = controlsBusy; });
 }
 
 async function refreshRecentBooks() {
@@ -269,22 +271,26 @@ function scaleContents(contents) {
   }
 }
 
+function styleElement(element, indent, palette) {
+  element.style.setProperty('color', element.localName === 'a' ? palette.link : 'inherit', 'important');
+  if (element.localName === 'a' && element.hasAttribute('href')) {
+    element.style.setProperty('text-decoration-line', 'underline', 'important');
+  }
+  element.style.setProperty('background-color', 'transparent', 'important');
+  if (element.matches('body, p, li, blockquote, div, section, article, td')) {
+    element.style.setProperty('text-align', alignment.value, 'important');
+    element.style.setProperty('text-align-last', alignment.value === 'left' ? 'left' : 'auto', 'important');
+    // Publisher first-line indents otherwise keep paragraphs offset in left-aligned mode.
+    element.style.setProperty('text-indent', alignment.value === 'left' ? '0' : indent, 'important');
+  }
+}
+
 function styleContents(contents) {
   const palette = readingPalette();
   const doc = contents.document;
   const availableWidth = rendition.manager.viewSettings.width || viewport.clientWidth;
   for (const { element, indent } of contentFonts(contents)) {
-    element.style.setProperty('color', element.localName === 'a' ? palette.link : 'inherit', 'important');
-    if (element.localName === 'a' && element.hasAttribute('href')) {
-      element.style.setProperty('text-decoration-line', 'underline', 'important');
-    }
-    element.style.setProperty('background-color', 'transparent', 'important');
-    if (element.matches('body, p, li, blockquote, div, section, article, td')) {
-      element.style.setProperty('text-align', alignment.value, 'important');
-      element.style.setProperty('text-align-last', alignment.value === 'left' ? 'left' : 'auto', 'important');
-      // Publisher first-line indents otherwise keep paragraphs offset in left-aligned mode.
-      element.style.setProperty('text-indent', alignment.value === 'left' ? '0' : indent, 'important');
-    }
+    styleElement(element, indent, palette);
   }
   doc.documentElement.style.setProperty('background-color', palette.paper, 'important');
   doc.documentElement.style.setProperty('color-scheme', palette.scheme);
@@ -344,9 +350,7 @@ function currentChapter() {
   return chapters.querySelector('[aria-current]');
 }
 
-function updateLocation(currentBook, currentLocation) {
-  if (book !== currentBook || !currentLocation?.start || pageSlide?.playState === 'running') return;
-  location = currentLocation;
+function updateChapterMarker() {
   const href = location.start.href.split('#')[0];
   const previous = currentChapter();
   const entries = Array.from(chapters.querySelectorAll('button')).filter(button => button.dataset.href.split('#')[0] === href);
@@ -362,6 +366,12 @@ function updateLocation(currentBook, currentLocation) {
     previous?.removeAttribute('aria-current');
     current?.setAttribute('aria-current', 'location');
   }
+}
+
+function updateLocation(currentBook, currentLocation) {
+  if (book !== currentBook || !currentLocation?.start || pageSlide?.playState === 'running') return;
+  location = currentLocation;
+  updateChapterMarker();
   const sections = readingSections(currentBook);
   const index = sections.findIndex(section => section.index === location.start.index);
   progress.textContent = index >= 0 ? `Chapter ${index + 1} of ${sections.length}` : 'Book';
@@ -432,6 +442,26 @@ async function settleLayout(current) {
   }
 }
 
+function configureScrollManager(currentBook) {
+  rendition.on('started', () => {
+    const manager = rendition.manager;
+    const moveTo = manager.moveTo.bind(manager);
+    // EPUB.js supplies window-relative iframe coordinates; this reader sits below the header.
+    manager.moveTo = offset => {
+      const bounds = manager.container.getBoundingClientRect();
+      moveTo({ top: offset.top - bounds.top, left: offset.left - bounds.left });
+    };
+  });
+  rendition.on('attached', () => {
+    const manager = rendition.manager;
+    // A resize can leave a silent-scroll flag set; idle scrolling must still report progress
+    // and load neighboring chapters. Capture runs before the library's scroll listener.
+    manager.container.addEventListener('scroll', () => {
+      if (book === currentBook && !busy) manager.ignore = false;
+    }, { capture: true, passive: true });
+  });
+}
+
 function createReadingRendition(currentBook) {
   lastWidth = viewport.clientWidth;
   lastHeight = viewport.clientHeight;
@@ -456,23 +486,7 @@ function createReadingRendition(currentBook) {
     styleContents(contents);
     scaleContents(contents);
   });
-  if (!paged) rendition.on('started', () => {
-    const manager = rendition.manager;
-    const moveTo = manager.moveTo.bind(manager);
-    // EPUB.js supplies window-relative iframe coordinates; this reader sits below the header.
-    manager.moveTo = offset => {
-      const bounds = manager.container.getBoundingClientRect();
-      moveTo({ top: offset.top - bounds.top, left: offset.left - bounds.left });
-    };
-  });
-  if (!paged) rendition.on('attached', () => {
-    const manager = rendition.manager;
-    // A resize can leave a silent-scroll flag set; idle scrolling must still report progress
-    // and load neighboring chapters. Capture runs before the library's scroll listener.
-    manager.container.addEventListener('scroll', () => {
-      if (book === currentBook && !busy) manager.ignore = false;
-    }, { capture: true, passive: true });
-  });
+  if (!paged) configureScrollManager(currentBook);
   applyTheme();
   rendition.on('relocated', currentLocation => updateLocation(currentBook, currentLocation));
   rendition.on('keydown', handleKeydown);
@@ -482,6 +496,46 @@ function createReadingRendition(currentBook) {
     // Leave room to align the last chapter at the top even when it is shorter than the screen.
     if (!paged && section.index === readingSections(currentBook).at(-1)?.index) view.element.classList.add('epub-final-section');
   });
+}
+
+async function readBook(file) {
+  const data = await file.arrayBuffer();
+  const currentBook = window.ePub({ replacements: 'blobUrl' });
+  book = currentBook;
+  await withTimeout((async () => {
+    await currentBook.open(data, 'binary');
+    await currentBook.opened;
+    await currentBook.loaded.navigation;
+  })(), 'This EPUB could not be opened. Try another file.');
+  if (!readingSections(currentBook).length) {
+    throw new Error('This EPUB has no readable sections.');
+  }
+  return currentBook;
+}
+
+async function showBook(file, currentBook) {
+  const metadata = currentBook.packaging.metadata;
+  document.getElementById('epubTitle').textContent = metadata.title || file.name.replace(/\.epub$/i, '');
+  document.getElementById('epubAuthor').textContent = metadata.creator || '';
+  positionKey = `knickknacks-epub-position:${metadata.identifier || file.name}:${file.size}`;
+  loadBookmarks();
+  let savedPosition = null;
+  try { savedPosition = localStorage.getItem(positionKey); } catch (e) { /* Storage is optional. */ }
+  populateChapters(currentBook, currentBook.navigation);
+  dropzone.hidden = true;
+  recents.hidden = true;
+  // Remove loading chrome before measuring the reader so becoming ready does not
+  // trigger another resize that could overwrite the user's first scroll.
+  setToolStatus('epub');
+  reader.hidden = false;
+
+  createReadingRendition(currentBook);
+  try {
+    await display(savedPosition || undefined);
+  } catch (e) {
+    if (!savedPosition) throw e;
+    await display();
+  }
 }
 
 async function openBook(file) {
@@ -498,40 +552,9 @@ async function openBook(file) {
   setBusy(true);
   setToolStatus('epub', `Opening ${file.name}…`);
   try {
-    const data = await file.arrayBuffer();
-    const currentBook = window.ePub({ replacements: 'blobUrl' });
-    book = currentBook;
-    await withTimeout((async () => {
-      await currentBook.open(data, 'binary');
-      await currentBook.opened;
-      await currentBook.loaded.navigation;
-    })(), 'This EPUB could not be opened. Try another file.');
-    if (!readingSections(currentBook).length) {
-      throw new Error('This EPUB has no readable sections.');
-    }
-
+    const currentBook = await readBook(file);
     const metadata = currentBook.packaging.metadata;
-    document.getElementById('epubTitle').textContent = metadata.title || file.name.replace(/\.epub$/i, '');
-    document.getElementById('epubAuthor').textContent = metadata.creator || '';
-    positionKey = `knickknacks-epub-position:${metadata.identifier || file.name}:${file.size}`;
-    loadBookmarks();
-    let savedPosition = null;
-    try { savedPosition = localStorage.getItem(positionKey); } catch (e) { /* Storage is optional. */ }
-    populateChapters(currentBook, currentBook.navigation);
-    dropzone.hidden = true;
-    recents.hidden = true;
-    // Remove loading chrome before measuring the reader so becoming ready does not
-    // trigger another resize that could overwrite the user's first scroll.
-    setToolStatus('epub');
-    reader.hidden = false;
-
-    createReadingRendition(currentBook);
-    try {
-      await display(savedPosition || undefined);
-    } catch (e) {
-      if (!savedPosition) throw e;
-      await display();
-    }
+    await showBook(file, currentBook);
     await rememberBook({
       id: positionKey,
       title: document.getElementById('epubTitle').textContent,
@@ -569,40 +592,48 @@ async function navigate(action, { pageTurn = false } = {}) {
   }
 }
 
-function handleKeydown(event) {
-  if (event.key === 'Tab') viewport.classList.remove('programmatic-focus');
-  if (options.open && event.key === 'Escape' && !event.defaultPrevented) {
-    options.close();
-    return;
-  }
-  if (appearance.open && event.key === 'Escape') {
+function closeReaderPanel() {
+  if (options.open) options.close();
+  else if (appearance.open) {
     appearance.open = false;
     appearance.querySelector('summary').focus();
-    return;
   }
-  if (tab.hidden || reader.hidden || options.open || appearance.open || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-  if (event.target.closest?.('input, select, textarea, [contenteditable="true"]')) return;
-  if (event.key === ' ' && event.target.closest?.('button, a')) return;
-  if (reader.dataset.layout !== 'scroll') {
-    const direction = { ArrowLeft: -1, ArrowRight: 1, PageUp: -1, PageDown: 1, ' ': event.shiftKey ? -1 : 1 }[event.key];
-    if (direction) {
-      event.preventDefault();
-      turnPage(direction);
-    }
-    return;
-  }
+}
+
+function modified(event) {
+  return event.altKey || event.ctrlKey || event.metaKey;
+}
+
+function ownsShortcut(event) {
+  if (event.target.closest?.('input, select, textarea, [contenteditable="true"]')) return true;
+  return event.key === ' ' && event.target.closest?.('button, a');
+}
+
+function handleKeydown(event) {
+  if (event.key === 'Tab') viewport.classList.remove('programmatic-focus');
+  if (tab.hidden || reader.hidden || event.defaultPrevented || event.isComposing) return;
+  if (event.key === 'Escape') return closeReaderPanel();
+  if (options.open || appearance.open || modified(event) || ownsShortcut(event)) return;
+  const direction = pageDirection(event);
+  if (reader.dataset.layout === 'scroll') return scrollReader(event, direction);
+  if (!direction) return;
+  event.preventDefault();
+  turnPage(direction);
+}
+
+function pageDirection({ key, shiftKey }) {
+  if (key === ' ') return shiftKey ? -1 : 1;
+  if (key === 'ArrowLeft' || key === 'PageUp') return -1;
+  if (key === 'ArrowRight' || key === 'PageDown') return 1;
+  return 0;
+}
+
+function scrollReader(event, direction) {
   const scroller = viewport.querySelector('.epub-container');
   if (!scroller) return;
-  const distance = {
-    ArrowLeft: -scroller.clientHeight * .9,
-    ArrowRight: scroller.clientHeight * .9,
-    ArrowDown: 64,
-    ArrowUp: -64,
-    PageDown: scroller.clientHeight * .9,
-    PageUp: -scroller.clientHeight * .9,
-    ' ': scroller.clientHeight * .9 * (event.shiftKey ? -1 : 1),
-  }[event.key];
-  if (distance === undefined) return;
+  const step = { ArrowDown: 64, ArrowUp: -64 }[event.key];
+  const distance = step ?? direction * scroller.clientHeight * .9;
+  if (!distance) return;
   event.preventDefault();
   scroller.scrollBy({ top: distance });
 }
@@ -628,6 +659,10 @@ async function turnPage(direction) {
       ? container.scrollLeft - previousOffset
       : direction * container.clientWidth;
   }, { pageTurn: true });
+  animateTurn(current, nextView, distance);
+}
+
+function animateTurn(current, nextView, distance) {
   // Navigation and location updates finish before the visual animation begins.
   // A subsequent turn cancels it immediately and starts from the real position.
   if (rendition !== current || busy || reducedMotion.matches || !distance || !nextView?.element) return;
@@ -638,7 +673,7 @@ async function turnPage(direction) {
 }
 
 function handlePageClick(event) {
-  if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.defaultPrevented || event.button !== 0 || modified(event) || event.shiftKey) return;
   if (options.open || appearance.open) {
     options.close();
     appearance.open = false;
@@ -646,6 +681,10 @@ function handlePageClick(event) {
     return;
   }
   if (event.target.closest?.('a, button, input, select, textarea') || event.view?.getSelection()?.toString()) return;
+  handlePagePosition(event);
+}
+
+function handlePagePosition(event) {
   const frameLeft = event.view?.frameElement?.getBoundingClientRect().left || 0;
   const bounds = viewport.getBoundingClientRect();
   const horizontal = (event.clientX + frameLeft - bounds.left) / bounds.width;
@@ -732,6 +771,15 @@ layoutButton.addEventListener('click', () => {
   const next = { scroll: 'single', single: 'spread', spread: 'scroll' };
   changeLayout(next[layout]);
 });
+function focusCurrentChapter() {
+  const chapter = currentChapter() || chapters.querySelector('button');
+  if (chapter) {
+    chapter.focus({ preventScroll: true });
+    const item = chapter.parentElement;
+    chapters.scrollTop = item.offsetTop + (item.offsetHeight - chapters.clientHeight) / 2;
+  }
+}
+
 function openOptions(trigger, panel) {
   appearance.open = false;
   if (options.open && options.dataset.panel === panel) {
@@ -749,12 +797,7 @@ function openOptions(trigger, panel) {
     options.show();
   }
   if (panel === 'contents') {
-    const chapter = currentChapter() || chapters.querySelector('button');
-    if (chapter) {
-      chapter.focus({ preventScroll: true });
-      const item = chapter.parentElement;
-      chapters.scrollTop = item.offsetTop + (item.offsetHeight - chapters.clientHeight) / 2;
-    }
+    focusCurrentChapter();
   }
   if (panel === 'search') searchInput.focus({ preventScroll: true });
 }
@@ -842,6 +885,15 @@ function renderBookmarks() {
   }
 }
 
+function readBookmark(key) {
+  try {
+    const item = JSON.parse(localStorage.getItem(key));
+    if (typeof item?.cfi !== 'string' || !item.cfi.startsWith('epubcfi(')) return;
+    const parsed = new window.ePub.CFI(item.cfi);
+    if (parsed.path?.steps && Number.isFinite(parsed.spinePos)) return item;
+  } catch { /* A malformed entry should not hide the remaining bookmarks. */ }
+}
+
 function loadBookmarks() {
   if (!positionKey) return;
   const prefix = bookmarkPrefix();
@@ -850,13 +902,8 @@ function loadBookmarks() {
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index);
       if (!key?.startsWith(prefix) || sessionRemovedBookmarks.has(key)) continue;
-      try {
-        const item = JSON.parse(localStorage.getItem(key));
-        if (typeof item?.cfi !== 'string' || !item.cfi.startsWith('epubcfi(')) continue;
-        const parsed = new window.ePub.CFI(item.cfi);
-        if (!parsed.path?.steps || !Number.isFinite(parsed.spinePos)) continue;
-        found.set(item.cfi, item);
-      } catch (error) { /* Ignore malformed saved bookmarks. */ }
+      const item = readBookmark(key);
+      if (item) found.set(item.cfi, item);
     }
   } catch (error) { /* Session bookmarks still work without storage. */ }
   for (const [key, item] of sessionBookmarks) {
@@ -909,6 +956,10 @@ function toggleBookmark() {
     chapter: currentChapter()?.textContent || progress.textContent || 'Book',
     excerpt: bookmarkExcerpt(location.start.cfi),
   };
+  saveBookmark(item);
+}
+
+function saveBookmark(item) {
   const key = bookmarkKey(item.cfi);
   sessionRemovedBookmarks.delete(key);
   try {
@@ -997,6 +1048,55 @@ function chapterMatches(index, pattern, limit) {
   return matches;
 }
 
+function searchResult(match, index, matchesQuery) {
+  const item = document.createElement('li');
+  const button = document.createElement('button');
+  const sectionName = document.createElement('span');
+  const excerpt = document.createElement('span');
+  button.type = 'button';
+  button.className = 'epub-search-result';
+  button.dataset.cfi = match.cfi;
+  sectionName.textContent = 'Section ' + (index + 1);
+  const pieces = match.excerpt.trim().replace(/\s+/g, ' ').split(matchesQuery);
+  pieces.forEach((piece, index) => {
+    if (index % 2 === 0) {
+      excerpt.append(piece);
+    } else {
+      const bold = document.createElement('strong');
+      bold.textContent = piece;
+      excerpt.append(bold);
+    }
+  });
+  button.append(sectionName, excerpt);
+  item.append(button);
+  return item;
+}
+
+async function searchChapters(currentBook, matchesQuery, generation) {
+  let total = 0, skipped = 0;
+  const sections = readingSections(currentBook);
+  let sliceStarted = performance.now();
+  for (const [index, section] of sections.entries()) {
+    if (generation !== searchGeneration) return;
+    try {
+      const chapter = await indexChapter(currentBook, section);
+      if (generation !== searchGeneration) return;
+      const matches = chapterMatches(chapter, matchesQuery, 300 - total);
+      const items = matches.map(match => searchResult(match, index, matchesQuery));
+      searchResults.append(...items);
+      total += items.length;
+    } catch (error) {
+      skipped++;
+    }
+    if (total >= 300) break;
+    if (performance.now() - sliceStarted >= 8) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      sliceStarted = performance.now();
+    }
+  }
+  return { total, skipped };
+}
+
 searchForm.addEventListener('submit', async event => {
   event.preventDefault();
   const query = searchInput.value.trim();
@@ -1007,56 +1107,12 @@ searchForm.addEventListener('submit', async event => {
   const matchesQuery = new RegExp('(' + pattern + ')', 'giu');
   const generation = ++searchGeneration;
   const currentBook = book;
-  let total = 0;
-  let skipped = 0;
   searchResults.replaceChildren();
   searchStatus.textContent = 'Searching…';
   try {
-    const sections = readingSections(currentBook);
-    let sliceStarted = performance.now();
-    for (const [index, section] of sections.entries()) {
-      if (generation !== searchGeneration) return;
-      try {
-        const chapter = await indexChapter(currentBook, section);
-        if (generation !== searchGeneration) return;
-        const matches = chapterMatches(chapter, matchesQuery, 300 - total);
-        const fragment = document.createDocumentFragment();
-        for (const match of matches) {
-          const item = document.createElement('li');
-          const button = document.createElement('button');
-          const sectionName = document.createElement('span');
-          const excerpt = document.createElement('span');
-          button.type = 'button';
-          button.className = 'epub-search-result';
-          button.dataset.cfi = match.cfi;
-          sectionName.textContent = 'Section ' + (index + 1);
-          const pieces = match.excerpt.trim().replace(/\s+/g, ' ').split(matchesQuery);
-          pieces.forEach((piece, index) => {
-            if (index % 2 === 0) {
-              excerpt.append(piece);
-            } else {
-              const bold = document.createElement('strong');
-              bold.textContent = piece;
-              excerpt.append(bold);
-            }
-          });
-          button.append(sectionName, excerpt);
-          item.append(button);
-          fragment.append(item);
-          total++;
-          if (total >= 300) break;
-        }
-        searchResults.append(fragment);
-      } catch (error) {
-        skipped++;
-      }
-      if (total >= 300) break;
-      if (performance.now() - sliceStarted >= 8) {
-        await new Promise(resolve => setTimeout(resolve, 0));
-        sliceStarted = performance.now();
-      }
-    }
+    const result = await searchChapters(currentBook, matchesQuery, generation);
     if (generation !== searchGeneration) return;
+    const { total, skipped } = result;
     const count = total === 1 ? '1 result' : total + ' results';
     const limit = total >= 300 ? 'Showing the first 300 results.' : count + '.';
     searchStatus.textContent = skipped ? limit + ' Some sections could not be searched.' : limit;
@@ -1072,17 +1128,23 @@ searchResults.addEventListener('click', event => {
   focusViewport();
   navigate(() => display(target));
 });
+async function removeRecentBook(id) {
+  setBusy(true);
+  try {
+    await forgetBook(id);
+    try { localStorage.removeItem(id); } catch { /* Storage is optional. */ }
+    await refreshRecentBooks();
+  } finally {
+    setBusy(false);
+  }
+  (recentList.querySelector('button') || document.getElementById('epubBrowseBtn')).focus();
+}
+
 recentList.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button || busy) return;
   if (button.dataset.removeBook) {
-    setBusy(true);
-    const id = button.dataset.removeBook;
-    await forgetBook(id);
-    try { localStorage.removeItem(id); } catch (e) { /* Storage is optional. */ }
-    await refreshRecentBooks();
-    setBusy(false);
-    (recentList.querySelector('button') || document.getElementById('epubBrowseBtn')).focus();
+    await removeRecentBook(button.dataset.removeBook);
   } else if (button.dataset.openBook) {
     const entry = await getRecentBook(button.dataset.openBook);
     if (entry) openBook(new File([entry.file], entry.filename, { type: 'application/epub+zip' }));

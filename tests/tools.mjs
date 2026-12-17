@@ -19,6 +19,18 @@ async function waitText(selector, value) {
   await page.waitForFunction(({selector,value}) => document.querySelector(selector)?.textContent === value, {selector,value});
 }
 
+async function checkTimeInput(selector) {
+  const field = page.locator(selector);
+  await field.fill('107');
+  assert.equal(await field.inputValue(),'07');
+  await field.fill('3');
+  await field.blur();
+  assert.equal(await field.inputValue(),'03');
+  await field.fill('');
+  await field.blur();
+  assert.equal(await field.inputValue(),'00');
+}
+
 async function checkAmounts() {
   const amount = page.locator('#num-in'), from = page.locator('#src-in');
   const to = page.locator('#dest-in'), result = page.locator('#result-display');
@@ -163,6 +175,7 @@ try {
   assert.equal(await page.locator('#swBig').textContent(), paused);
 
   await open('timer');
+  await checkTimeInput('#tM');
   await page.locator('#tM').fill('02');
   await page.locator('#timerToggle').click();
   await page.clock.runFor(1234);
@@ -183,6 +196,7 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('knickknacks-timer')), null);
 
   await open('alarm');
+  await checkTimeInput('#aM');
   await page.locator('#aH').fill('08');
   await page.locator('#aM').fill('15');
   await page.locator('#alarmToggle').click();

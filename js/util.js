@@ -125,3 +125,13 @@ export function wireDropzone(drop, input, btn, cb) {
   drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('dragover'); if (!input.disabled && e.dataTransfer.files.length) cb(e.dataTransfer.files); });
   input.addEventListener('change', e => { if (!input.disabled && e.target.files.length) cb(e.target.files); input.value = ''; });
 }
+
+export function wireTimeInput(input) {
+  input.addEventListener('input', () => {
+    if (input.value.length > 2) input.value = input.value.slice(-2);
+  });
+  input.addEventListener('blur', () => {
+    if (!input.value) input.value = '00';
+    else if (Number.isInteger(input.valueAsNumber)) input.value = String(input.valueAsNumber).padStart(2, '0');
+  });
+}

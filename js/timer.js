@@ -1,5 +1,5 @@
 import { addAlertStatus, enableAudioOnInteraction, ensureAudioContext, notifyAlert, playBeep, readAlertState, requestAlertPermission, saveAlertState } from './audio.js';
-import { createFsTipController } from './util.js';
+import { createFsTipController, wireTimeInput } from './util.js';
 
 /* --- TIMER --- */
 try { (function() {
@@ -46,12 +46,8 @@ try { (function() {
   });
 
   inputs.forEach(inp => {
-    inp.addEventListener('blur', () => {
-      if (!inp.value) inp.value = '00';
-      else if (Number.isInteger(inp.valueAsNumber)) inp.value = String(inp.valueAsNumber).padStart(2, '0');
-    });
+    wireTimeInput(inp);
     inp.addEventListener('input', () => {
-      if (inp.value.length > 2) inp.value = inp.value.slice(-2);
       remainingMs = 0;
       if (mode === 'paused') updateMode('idle');
     });
