@@ -86,13 +86,32 @@ try {
   unblockWorker();
   await page.unroute('**/js/pdf-export-worker.js');
 
-  const expectedWidths = await page.locator('.page-card').evaluateAll((cards, a) => cards.map(card => Number(card.dataset.pageIdx) + (card.dataset.homeDoc === a ? 200 : 300)), aId);
+  const expected = await page.locator('.page-card').evaluateAll((cards, a) => cards.map(card => ({
+    width: Number(card.dataset.pageIdx) + (card.dataset.homeDoc === a ? 200 : 300),
+    text: `${card.dataset.homeDoc === a ? 'A' : 'B'}.pdf page ${Number(card.dataset.pageIdx) + 1}`,
+  })), aId);
   const download = page.waitForEvent('download');
   await page.locator('#mrExportBtn').click();
   const result = await download;
   const bytes = await readFile(await result.path());
   const output = await PDFDocument.load(bytes);
-  assert.deepEqual(output.getPages().map(pdfPage => pdfPage.getWidth()), expectedWidths);
+  assert.deepEqual(output.getPages().map(pdfPage => pdfPage.getWidth()), expected.map(item => item.width));
+  const actualText = await page.evaluate(async input => {
+    const task = window.pdfjsLib.getDocument({ data: new Uint8Array(input), isEvalSupported: false });
+    try {
+      const pdf = await task.promise;
+      const allText = [];
+      for (let number = 1; number <= pdf.numPages; number++) {
+        const pdfPage = await pdf.getPage(number);
+        allText.push((await pdfPage.getTextContent()).items.map(item => item.str).join(''));
+        pdfPage.cleanup();
+      }
+      return allText;
+    } finally {
+      await task.destroy();
+    }
+  }, Array.from(bytes));
+  assert.deepEqual(actualText, expected.map(item => item.text));
   assert.match(await page.locator('#mrSizePreview').textContent(), /Output:.*bytes/);
   console.log('PDF regression passed: lazy previews, cross-file moves, removal/undo, cancellation, retry and 99-page output order.');
 } finally {
