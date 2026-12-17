@@ -11,7 +11,7 @@ const worker = await build({
   write: false,
 });
 
-await build({
+const app = {
   entryPoints: ['js/app.js'],
   bundle: true,
   format: 'iife',
@@ -30,4 +30,23 @@ await build({
       }));
     },
   }],
-});
+};
+await build(app);
+
+import { cp, mkdir, writeFile, rm } from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+await rm('dist',{recursive:true,force:true});
+await mkdir('dist/js',{recursive:true});
+for (const path of ['vendor','fonts','js/pdf-export-worker.js','js/pdf-copy.js'])
+  await cp(path,'dist/'+path,{recursive:true});
+const {outfile,...options}=app;
+const {metafile}=await build({...options,format:'esm',splitting:true,outdir:'dist/js',
+  entryNames:'[name]-[hash]',chunkNames:'[name]-[hash]',metafile:true});
+const entry=Object.keys(metafile.outputs).find(key=>metafile.outputs[key].entryPoint==='js/app.js');
+const preload=metafile.outputs[entry].imports.filter(i=>i.kind==='import-statement')
+  .map(i=>'<link rel="modulepreload" href="'+i.path.slice(5)+'">').join('\n');
+const css=(await readFile('style.css','utf8')).replaceAll('\r\n','\n');
+const style='style-'+createHash('sha256').update(css).digest('hex').slice(0,12)+'.css';
+await writeFile('dist/'+style,css);
+await writeFile('dist/index.html',(await readFile('index.html','utf8')).replace('style.css',style).replace('</head>',preload+'\n</head>')
+  .replace('defer src="js/app.bundle.js"','type="module" src="'+entry.slice(5)+'"'));

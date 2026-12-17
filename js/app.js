@@ -41,8 +41,16 @@ function loadTabModule(tabName) {
     return _tabLoads[tool.key];
   } else if (tabName === 'speed') {
     if (!_tabLoads.speed) {
+      const button = document.getElementById('speedRunBtn');
+      button.disabled = true;
       _tabLoads.speed = import('./speed.js')
-        .catch(e => { console.error('Speed load failed', e); delete _tabLoads.speed; });
+        .then(() => { button.disabled = false; })
+        .catch(() => {
+          document.getElementById('speedPhase').textContent = 'Could not load Speed. Reload to retry.';
+          button.textContent = 'Reload';
+          button.disabled = false;
+          button.onclick = () => location.reload();
+        });
     }
   }
 }

@@ -1,0 +1,30 @@
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {extname,resolve,sep} from 'node:path';
+import {spawn} from 'node:child_process';
+const root=resolve('dist');
+const types={'.html':'text/html','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.woff2':'font/woff2'};
+const server=createServer(async(req,res)=>{
+  try{
+    const url=new URL(req.url,'http://localhost');
+    if(!url.pathname.startsWith('/knickknacks/')) throw Error();
+    const path=resolve(root,url.pathname.slice(13)||'index.html');
+    if(!path.startsWith(root+sep)) throw Error();
+    const body=await readFile(path);
+    res.writeHead(200,{'Content-Type':types[extname(path)]||'application/octet-stream'});
+    res.end(body);
+  }catch{res.writeHead(404);res.end();}
+});
+const preview=process.argv.includes('--serve');
+server.listen(preview?8176:0,'127.0.0.1',async()=>{
+  process.env.BASE_URL='http://127.0.0.1:'+server.address().port+'/knickknacks/';
+  console.log(process.env.BASE_URL);
+  if(preview)return;
+  const args=process.argv.slice(2);
+  for(const name of args.length?args:['integration','pdf','reader','tools']){
+    console.log('Testing',name);
+    const code=await new Promise(done=>spawn(process.execPath,['tests/'+name+'.mjs'],{stdio:'inherit'}).once('exit',done));
+    if(code!==0)process.exitCode=1;
+  }
+  server.close();
+});

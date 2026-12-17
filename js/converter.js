@@ -114,7 +114,14 @@ try { (function() {
     const close = () => task.destroy().catch(()=>{});
     state.signal.addEventListener('abort',close,{once:true});
     try {
-      const doc = await task.promise, pages = [];
+      let timeout;
+      const doc = await Promise.race([
+        task.promise,
+        new Promise((_,reject) => {
+          timeout=setTimeout(()=>reject(new Error('Opening PDF timed out. Try again.')),20000);
+        })
+      ]).finally(()=>clearTimeout(timeout));
+      const pages = [];
       for (let i=1; i<=doc.numPages; i++) {
         state.signal.throwIfAborted();
         const page = await doc.getPage(i);
@@ -125,7 +132,7 @@ try { (function() {
       return pages;
     } finally {
       state.signal.removeEventListener('abort',close);
-      if (!state.signal.aborted) await close();
+      if (!state.signal.aborted) close();
     }
   }
   async function docxHtml(f) {

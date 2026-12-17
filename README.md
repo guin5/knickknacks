@@ -2,9 +2,10 @@
 
 Open `index.html` in a browser, or serve this directory with a static web server.
 The checked-in `js/app.bundle.js` supports both ways of opening the site.
-File Convert opens immediately. Some formats and the PDF tools require an internet
-connection to load their libraries.
-The EPUB reader loads its libraries from the site.
+File Convert offers outputs immediately. Choose one to download, or calculate sizes for comparison.
+Multi-sheet workbooks default to a ZIP of individual CSVs. After parsing, the sheet menu also allows individual CSV downloads.
+The site serves its document libraries locally. The standalone file version uses a bundled PDF.js fallback.
+PDF text export uses Noto Sans and reports characters missing from that font.
 
 ## Video conversion
 
@@ -12,6 +13,8 @@ In **File Convert**, choose a video up to 50 MB. Common inputs include MP4,
 MOV, WebM, MKV, AVI, M4V, and MPEG. Choose MP4 or WebM for video, or **Extract
 Audio (MP3)** to download the first audio track. The video engine downloads
 when you choose an output and processes the file locally in your browser.
+The Pages build loads its own FFmpeg core. Opening index.html directly uses the pinned CDN core because browsers restrict local module workers.
+Clear cancels a running conversion. Large or high-resolution inputs can still exceed browser memory limits.
 
 ## EPUB reader
 
@@ -38,9 +41,23 @@ alignment, and your place are remembered when local storage is available.
 Edit the source modules in `js/`, then rebuild the browser bundle:
 
 ```sh
-npm install
+npm ci
 npm run build
 ```
 
-Include the updated `js/app.bundle.js` when publishing source changes. The bundle
-keeps tool initialization lazy while avoiding local-file module restrictions.
+Use Node 24. The build creates a minified standalone bundle and a separate dist directory with content-hashed JS chunks and CSS for Pages.
+Run **npm run preview** to serve dist at http://127.0.0.1:8176/knickknacks/.
+Install Chromium with **npx playwright install chromium**, then run **npm test**.
+Set CHANNEL to chrome or msedge to use an installed browser.
+The synthetic video fixture is a 0.6 second 96×64 blue frame sequence with a 440 Hz tone.
+Run **node tests/bench.mjs**, **node tests/pdf-benchmark.mjs** and **node tests/tools-benchmark.mjs** for local measurements.
+For the legacy comparison, set BASELINE to an extracted f834937 site and OLD_PDF to the separate pdfjs-dist 3.11.174 build directory. Only use synthetic fixtures for that test.
+
+Pull requests run the clean build and browser tests. The Pages job is restricted to manual runs on main with publish explicitly selected. It requires GitHub Actions as the Pages source. No settings change is performed by the build.
+
+## Runtime dependencies
+
+SheetJS Community Edition 0.20.3 is vendored from https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js.
+The other generated libraries are copied or bundled by vendor.mjs from package-lock.json.
+FFmpeg core 0.12.10 is the single-threaded WebAssembly build from @ffmpeg/core. See https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v0.12.10 and vendor/licenses for notices.
+Speed uses Cloudflare network traffic only after Start Test. Sizes describe configured payloads, excluding protocol overhead. Alert state uses local storage when available.
