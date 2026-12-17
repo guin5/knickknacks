@@ -31,7 +31,7 @@ const bookmarkList = document.getElementById('epubBookmarkList');
 const optionsTitle = document.getElementById('epubOptionsTitle');
 let layout = 'scroll';
 let pageTurning = false;
-let queuedPageTurn = 0;
+const queuedPageTurns = [];
 const hint = document.getElementById('epubHint');
 const smaller = document.getElementById('epubFontDown');
 const larger = document.getElementById('epubFontUp');
@@ -67,7 +67,7 @@ let book = null, rendition = null, location = null, positionKey = '', busy = fal
 let bookmarks = [];
 const sessionBookmarks = new Map();
 const sessionRemovedBookmarks = new Set();
-let currentFile = null;
+let chapterIndexes = new Map();
 let searchGeneration = 0;
 let fontData = new WeakMap();
 let stableCfi = '', resizeAnchor = '', pendingResize = null, resizing = false;
@@ -159,7 +159,7 @@ function setBusy(value) {
     if (rendition?.manager) rendition.manager.ignore = false;
   }
   updateControls();
-  if (!value) flushReaderResize();
+  if (!value && !queuedPageTurns.length) flushReaderResize();
 }
 
 function focusViewport() {
@@ -169,6 +169,7 @@ function focusViewport() {
 
 function syncLocation() {
   if (!book || !rendition?.manager?.isRendered()) return;
+  pageSlide?.cancel();
   const currentLocation = rendition.currentLocation();
   if (currentLocation?.start) updateLocation(book, currentLocation);
 }
@@ -179,7 +180,7 @@ function readingSections(currentBook) {
 
 function resetBook() {
   searchGeneration++;
-  currentFile = null;
+  chapterIndexes = new Map();
   searchInput.value = '';
   searchResults.replaceChildren();
   searchStatus.textContent = '';
@@ -191,6 +192,7 @@ function resetBook() {
   appearance.open = false;
   toolbar.classList.remove('is-hidden');
   pageSlide?.cancel();
+  queuedPageTurns.length = 0;
   // Clearing the reference first also ignores late location events from an old book.
   const oldBook = book;
   book = null;
@@ -343,7 +345,7 @@ function currentChapter() {
 }
 
 function updateLocation(currentBook, currentLocation) {
-  if (book !== currentBook || !currentLocation?.start) return;
+  if (book !== currentBook || !currentLocation?.start || pageSlide?.playState === 'running') return;
   location = currentLocation;
   const href = location.start.href.split('#')[0];
   const previous = currentChapter();
@@ -493,7 +495,6 @@ async function openBook(file) {
   if (sizeError) { showError(sizeError); return; }
 
   resetBook();
-  currentFile = file;
   setBusy(true);
   setToolStatus('epub', `Opening ${file.name}…`);
   try {
@@ -553,6 +554,7 @@ async function openBook(file) {
 async function navigate(action, { pageTurn = false } = {}) {
   if (busy || !rendition) return;
   showError();
+  pageSlide?.cancel();
   pageTurning = pageTurn;
   if (pageTurn) busy = true;
   else setBusy(true);
@@ -563,11 +565,7 @@ async function navigate(action, { pageTurn = false } = {}) {
   } finally {
     pageTurning = false;
     setBusy(false);
-    if (queuedPageTurn) {
-      const direction = queuedPageTurn;
-      queuedPageTurn = 0;
-      turnPage(direction);
-    }
+    if (queuedPageTurns.length) turnPage(queuedPageTurns.shift());
   }
 }
 
@@ -609,33 +607,34 @@ function handleKeydown(event) {
   scroller.scrollBy({ top: distance });
 }
 
-function turnPage(direction) {
+async function turnPage(direction) {
   if (pageTurning) {
-    queuedPageTurn = direction;
+    queuedPageTurns.push(direction);
     return;
   }
   if (!rendition || busy) return;
   const rtl = book.packaging.metadata.direction === 'rtl';
   const forward = direction * (rtl ? -1 : 1) > 0;
-  navigate(async () => {
-    const current = rendition;
+  const current = rendition;
+  let nextView, distance;
+  await navigate(async () => {
     const container = current.manager.container;
     const previousOffset = container.scrollLeft;
     const previousView = current.views().first();
     await (forward ? current.next() : current.prev());
-    if (rendition !== current || reducedMotion.matches) return;
-    const nextView = current.views().first();
-    const distance = previousView === nextView
+    if (rendition !== current) return;
+    nextView = current.views().first();
+    distance = previousView === nextView
       ? container.scrollLeft - previousOffset
       : direction * container.clientWidth;
-    if (!distance || !nextView?.element) return;
-    pageSlide?.cancel();
-    pageSlide = nextView.element.animate(
-      [{ transform: 'translateX(' + distance + 'px)' }, { transform: 'translateX(0)' }],
-      { duration: 390, easing: 'cubic-bezier(.32, .1, .25, 1)' },
-    );
-    try { await pageSlide.finished; } catch (e) { /* The book or animation was replaced. */ }
   }, { pageTurn: true });
+  // Navigation and location updates finish before the visual animation begins.
+  // A subsequent turn cancels it immediately and starts from the real position.
+  if (rendition !== current || busy || reducedMotion.matches || !distance || !nextView?.element) return;
+  pageSlide = nextView.element.animate(
+    [{ transform: 'translateX(' + distance + 'px)' }, { transform: 'translateX(0)' }],
+    { duration: 390, easing: 'cubic-bezier(.32, .1, .25, 1)' },
+  );
 }
 
 function handlePageClick(event) {
@@ -942,39 +941,87 @@ bookmarkList.addEventListener('click', event => {
 window.addEventListener('storage', event => {
   if (positionKey && (!event.key || event.key.startsWith(bookmarkPrefix()))) loadBookmarks();
 });
+
+function indexChapter(currentBook, section) {
+  const cache = chapterIndexes;
+  if (cache.has(section.index)) return cache.get(section.index);
+  // Load a detached copy of the chapter so indexing never unloads or modifies
+  // the section currently being displayed by the reading rendition.
+  const pending = currentBook.load(section.url).then(doc => {
+    const walker = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    const parts = [];
+    let offset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.length || node.parentElement?.closest('script, style')) continue;
+      nodes.push({ node, start: offset, end: offset + node.length });
+      parts.push(node.textContent);
+      offset += node.length;
+    }
+    return { text: parts.join(''), nodes, doc, cfiBase: section.cfiBase };
+  }).catch(error => {
+    cache.delete(section.index);
+    throw error;
+  });
+  cache.set(section.index, pending);
+  return pending;
+}
+
+function textNodeAt(nodes, offset) {
+  let low = 0, high = nodes.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (nodes[middle].end <= offset) low = middle + 1;
+    else high = middle;
+  }
+  return nodes[low];
+}
+
+function chapterMatches(index, pattern, limit) {
+  const matches = [];
+  for (const match of index.text.matchAll(pattern)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const first = textNodeAt(index.nodes, start);
+    const last = textNodeAt(index.nodes, end - 1);
+    const range = index.doc.createRange();
+    range.setStart(first.node, start - first.start);
+    range.setEnd(last.node, end - last.start);
+    const cfi = new window.ePub.CFI(range, index.cfiBase).toString();
+    const before = Math.max(0, start - 75);
+    const after = Math.min(index.text.length, end + 75);
+    const excerpt = (before ? '…' : '') + index.text.slice(before, after) + (after < index.text.length ? '…' : '');
+    matches.push({ cfi, excerpt });
+    if (matches.length >= limit) break;
+  }
+  return matches;
+}
+
 searchForm.addEventListener('submit', async event => {
   event.preventDefault();
   const query = searchInput.value.trim();
-  if (!query || !currentFile) return;
-  const pattern = Array.from(query.replace(/\s+/g, ' '), character =>
-    '\\^$.*+?()[]{}|'.includes(character) ? '\\' + character : character
-  ).join('');
+  if (!query || !book) return;
+  const pattern = query.split(/\s+/).map(word =>
+    word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  ).join('\\s+');
   const matchesQuery = new RegExp('(' + pattern + ')', 'giu');
   const generation = ++searchGeneration;
-  const file = currentFile;
-  let searchBook;
+  const currentBook = book;
   let total = 0;
   let skipped = 0;
   searchResults.replaceChildren();
   searchStatus.textContent = 'Searching…';
   try {
-    const data = await file.arrayBuffer();
-    if (generation !== searchGeneration) return;
-    searchBook = window.ePub({ replacements: 'blobUrl' });
-    await searchBook.open(data, 'binary');
-    await searchBook.opened;
-    const sections = readingSections(searchBook);
+    const sections = readingSections(currentBook);
+    let sliceStarted = performance.now();
     for (const [index, section] of sections.entries()) {
       if (generation !== searchGeneration) return;
       try {
-        await section.load(searchBook.load.bind(searchBook));
+        const chapter = await indexChapter(currentBook, section);
         if (generation !== searchGeneration) return;
-        const seen = new Set();
-        const matches = [...section.find(query), ...section.search(query)];
+        const matches = chapterMatches(chapter, matchesQuery, 300 - total);
         const fragment = document.createDocumentFragment();
         for (const match of matches) {
-          if (seen.has(match.cfi)) continue;
-          seen.add(match.cfi);
           const item = document.createElement('li');
           const button = document.createElement('button');
           const sectionName = document.createElement('span');
@@ -1002,11 +1049,12 @@ searchForm.addEventListener('submit', async event => {
         searchResults.append(fragment);
       } catch (error) {
         skipped++;
-      } finally {
-        section.unload();
       }
       if (total >= 300) break;
-      await new Promise(resolve => setTimeout(resolve, 0));
+      if (performance.now() - sliceStarted >= 8) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        sliceStarted = performance.now();
+      }
     }
     if (generation !== searchGeneration) return;
     const count = total === 1 ? '1 result' : total + ' results';
@@ -1014,8 +1062,6 @@ searchForm.addEventListener('submit', async event => {
     searchStatus.textContent = skipped ? limit + ' Some sections could not be searched.' : limit;
   } catch (error) {
     if (generation === searchGeneration) searchStatus.textContent = 'Could not search this book. Try again.';
-  } finally {
-    searchBook?.destroy();
   }
 });
 searchResults.addEventListener('click', event => {
