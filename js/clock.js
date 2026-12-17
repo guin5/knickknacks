@@ -1,6 +1,5 @@
 import { createFsTipController } from './util.js';
 
-/* --- CLOCK --- */
 try { (function() {
   const big = document.getElementById('clockBig');
   const zoneEl = document.getElementById('clockZone');
@@ -16,6 +15,7 @@ try { (function() {
   ];
   let localFormat, dateFormat, localZoneLabel;
 
+  // Construct Intl formatters on first use and reuse them across ticks and zone changes in the UI.
   function initializeFormats() {
     if (localFormat) return;
     localFormat = new Intl.DateTimeFormat('en-US', {...timeOptions, second:'2-digit'});

@@ -1,3 +1,4 @@
+// These modules bind existing DOM nodes on import. Timer and Alarm restore even on a deep link.
 import './units.js';
 import './clock.js';
 import './timer.js';
@@ -6,10 +7,10 @@ import './stopwatch.js';
 import './wordcount.js';
 import './converter.js';
 
-/* --- Lazy Script Loader --- */
 import { JSZIP_URL, loadScripts, PDF_LIB_URL, setToolStatus, setFileToolBusy } from './util.js';
 
 const PDF_SCRIPTS = [PDF_LIB_URL];
+// epub.js captures JSZip during initialization. Keep this list sequential.
 const EPUB_SCRIPTS = [
   JSZIP_URL,
   './vendor/epub/epubjs-0.3.93.min.js',
@@ -114,8 +115,6 @@ function revealActiveTab() {
 }
 window.addEventListener('resize', () => requestAnimationFrame(revealActiveTab));
 document.fonts.ready.then(revealActiveTab);
-// Renders a tab as active without touching the URL — used by both the hashchange
-// listener and the initial load, so the hash is always the single source of truth.
 function activateTab(tabName, focusInput) {
   if (!validTabs.includes(tabName)) tabName = DEFAULT_TAB;
   tabButtons.forEach(b => {
@@ -125,6 +124,7 @@ function activateTab(tabName, focusInput) {
     else b.removeAttribute('aria-current');
   });
   document.querySelectorAll('.tab-panel').forEach(p => p.hidden = p.id !== 'tab-' + tabName);
+  // Clock and Stopwatch use the route ID to suspend hidden display updates.
   window.dispatchEvent(new CustomEvent('toolchange', { detail: tabName }));
   loadTabModule(tabName);
   if (tabName === 'units' && focusInput) document.getElementById('num-in').focus();
@@ -133,11 +133,7 @@ function activateTab(tabName, focusInput) {
   return tabName;
 }
 
-// Clicking a tab updates the hash (bookmarkable + back/forward friendly). If the
-// hash is already correct (e.g. re-clicking the current tab), hashchange won't
-// fire on its own, so activate directly in that case. Some sandboxed embeds (e.g.
-// an about:srcdoc preview iframe) disallow URL/History changes entirely — fall
-// back to just switching the panel so the tabs still work there.
+// Same-hash clicks and restricted embeds can bypass hashchange. Activate directly in those cases.
 function navigateToTab(tabName) {
   if (location.hash.slice(1) === tabName) { activateTab(tabName, true); return; }
   try { location.hash = tabName; }
@@ -150,15 +146,12 @@ tabButtons.forEach(btn => btn.addEventListener('click', () => {
 
 window.addEventListener('hashchange', () => activateTab(location.hash.slice(1), true));
 
-// Initial route: honor whatever hash the page was loaded/bookmarked with, defaulting
-// to Home. replaceState (not setting location.hash) avoids adding an extra history
-// entry, but some sandboxed embeds throw on any History API call — ignore that safely.
+// Normalize unknown routes without adding an extra Back step.
 const startTab = activateTab(location.hash.slice(1), false);
 if (location.hash.slice(1) !== startTab) {
   try { history.replaceState(null, '', '#' + startTab); } catch (e) { /* URL update unavailable in this embed; tab still activated above */ }
 }
 
-// Fullscreen Logic
 document.querySelectorAll('.fs-btn').forEach(btn => btn.addEventListener('click', e => {
   e.stopPropagation();
   if (btn.disabled) return;

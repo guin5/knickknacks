@@ -1,6 +1,5 @@
 import { createFsTipController } from './util.js';
 
-/* --- STOPWATCH --- */
 try { (function() {
   let started = 0, elapsed = 0, interval, running = false, active = false, laps = [];
   const big = document.getElementById('swBig'), bTog = document.getElementById('swToggle'), lst = document.getElementById('swLaps');
@@ -15,6 +14,7 @@ try { (function() {
     return hours ? `${pad(hours)}:${clock}` : clock;
   }
 
+  // Hidden panels stop repainting. The monotonic clock keeps the running interval independent of frames.
   function currentElapsed() {
     return running ? elapsed + performance.now() - started : elapsed;
   }

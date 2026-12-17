@@ -192,6 +192,8 @@
   .uc-wrapper { display: flex; flex-direction: column; align-items: center; width: 100%; padding-top: 20px; }
   .palette { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 16px 64px rgba(0, 0, 0, 0.1); padding: 24px 32px; font-family: var(--mono); font-size: 36px; font-weight: 600; letter-spacing: 0.5px; display: flex; align-items: center; justify-content: center; gap: 16px; transition: all 0.2s ease; width: max-content; max-width: 100%; }
   .static-text { font-family: var(--body); color: var(--muted); pointer-events: none; user-select: none; }
+  /* Units: only .measure participates in sizing. updateUI reserves the full suggestion width.
+     Match font metrics across layers so the native caret tracks the typed part of .ghost. */
   .input-wrap { position: relative; display: inline-flex; }
   .measure { visibility: hidden; white-space: pre; min-width: 1ch; }
   .ghost { position: absolute; top: 0; left: 0; right: 0; bottom: 0; color: var(--ghost); pointer-events: none; white-space: pre; }
@@ -202,6 +204,8 @@
   
   .hint-text { margin-top: 14px; font-size: 14px; color: var(--ghost); font-weight: 300; user-select: none; letter-spacing: 0.3px; text-align: center; }
   
+  /* calculate() toggles preview and mismatch states separately. The result enters faster
+     than a new history row, and only an accepted category mismatch gets the bounce. */
   .result-container { margin-top: 40px; font-family: var(--mono); font-size: 26px; font-weight: 600; color: var(--result); opacity: 0; transform: translateY(-10px); transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); height: 60px; display: flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; }
   .result-container.show { opacity: 1; transform: translateY(0); }
   .result-container.preview { color: var(--preview); opacity: 0.8; font-weight: 500; font-size: 26px; }

@@ -1,5 +1,6 @@
 /* Recent EPUBs live in IndexedDB so reopening does not need another file picker. */
 const MAX_RECENT_BOOKS = 10;
+// This map also serves as the session library when IndexedDB is unavailable.
 const books = new Map();
 let databasePromise, loadedPromise;
 

@@ -54,6 +54,7 @@ runButton.addEventListener('click', async () => {
   let test;
   const job = current = { stop(message) {
     if (current !== job) return;
+    // Invalidate the job before pausing so late engine callbacks cannot overwrite the stopped state.
     current = null;
     test?.pause();
     renderStages(null,renderResults(test?.results));

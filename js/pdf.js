@@ -1,7 +1,6 @@
 import { formatBytes, escapeHtml, triggerDownload, wireDropzone, MAX_MERGE_MB, setToolStatus, setFileToolBusy, yieldToBrowser, loadScript, PDF_JS_URL, configurePdfWorker, SORTABLE_URL } from './util.js';
 import { mergePdfPages } from './pdf-copy.js';
 
-/* --- MERGE / REORDER (combined) --- */
 try { (function() {
   const MAX_PAGES = 2000;
   const MAX_PREVIEWS = 2;
@@ -253,6 +252,7 @@ try { (function() {
     return card.isConnected && !rendering.has(card) && !card.dataset.previewFailed && !card.querySelector('img');
   }
 
+  // Each render can hold a decoded page and canvas. Recheck visibility as slots free up.
   function pumpPreviews() {
     if (previewBlocked) return;
     for (const card of visibleCards) {
@@ -435,6 +435,7 @@ try { (function() {
     return Object.values(sources).reduce((sum, source) => sum + source.numPages, 0);
   }
 
+  // Moving or deleting individual pages does not shrink the original File retained for export.
   function retainedBytes() {
     return Object.values(sources).reduce((sum, source) => sum + source.file.size, 0);
   }

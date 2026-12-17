@@ -14,9 +14,10 @@ async function loadConverterScript(url) {
   }
 }
 
-/* --- CONVERT FILES --- */
 try { (function() {
   let curr = null, session;
+  // Type detection can finish after a new selection, before a session even exists.
+  // Once installed, session identity also guards callbacks from codecs that cannot abort.
   let fileVersion = 0;
   let videoJob, videoRetry;
   const info = document.getElementById('cvFileInfo'), acts = document.getElementById('cvActions'), err = document.getElementById('cvError');
@@ -32,7 +33,6 @@ try { (function() {
   function clearError() { err.hidden = true; }
   function showError(msg) { err.hidden = false; err.textContent = msg; }
 
-  // Which output formats a given input extension can target.
   // fallow-ignore-next-line complexity
   function targetsFor(ext) {
     if (RASTER.includes(ext)) return [{ fmt:'png', label:'PNG' }, { fmt:'jpeg', label:'JPEG' }, { fmt:'webp', label:'WEBP' }];
@@ -255,6 +255,7 @@ try { (function() {
 
   async function produce(state,fmt) {
     const {ext,signal}=state;
+    // Parallel output requests share one parse. A rejected promise must be retryable.
     state.parsed ??= parse(state).catch(error=>{state.parsed=null; throw error;});
     const data=await state.parsed;
     signal.throwIfAborted();

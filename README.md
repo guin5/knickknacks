@@ -1,17 +1,18 @@
 # Knickknacks
 
-Open `index.html` in a browser, or serve this directory with a static web server.
-The checked-in `js/app.bundle.js` supports both ways of opening the site.
-File Convert offers outputs immediately. Choose one to download, or calculate sizes for comparison.
-Multi-sheet workbooks default to a ZIP of individual CSVs. After parsing, the sheet menu also allows individual CSV downloads.
-The site serves its document libraries locally. The standalone file version uses a bundled PDF.js fallback.
-PDF text export uses Noto Sans and reports characters missing from that font.
+Knickknacks is a static collection of ten browser tools. Open the checkout’s `index.html` directly or serve the production build. File contents stay in your browser.
+
+## File Convert and PDF Tools
+
+**File Convert** accepts files up to 50 MB. Choose an output to download it or calculate sizes first. A workbook with several sheets defaults to a ZIP of CSV files. Once parsed, the sheet menu also offers individual downloads. Text-based PDF export uses Noto Sans and reports unsupported characters. Document conversions can lose layout.
+
+**PDF Tools** merges and reorders pages. The combined limit is 2,000 source pages and 50–200 MB depending on the browser’s memory estimate. Thumbnails render near the viewport. A missing preview does not by itself prevent export. The hosted site can export in a worker. Direct-file use has a main-thread fallback.
 
 ## Video conversion
 
 In **File Convert**, choose a video up to 50 MB. Common inputs include MP4,
 MOV, WebM, MKV, AVI, M4V, and MPEG. Choose MP4 or WebM for video, or **Extract
-Audio (MP3)** to download the first audio track. The video engine downloads
+Audio (MP3)** to download the first audio track. The video engine loads
 when you choose an output and processes the file locally in your browser.
 The Pages build loads its own FFmpeg core. Opening index.html directly uses the pinned CDN core because browsers restrict local module workers.
 Clear cancels a running conversion. Large or high-resolution inputs can still exceed browser memory limits.
@@ -36,39 +37,46 @@ are kept locally in this browser using IndexedDB, with a session-only fallback
 when browser storage is unavailable. Font, text size, reading colors, text width,
 alignment, and your place are remembered when local storage is available.
 
-## Updating JavaScript
+## Units, Words and time tools
 
-Edit the source modules in `js/`, then rebuild the browser bundle:
+**Units** accepts grouped amounts like `1,000.5` and scientific notation like `-2e-3`. Press Space to advance from amount to source, then again to accept the source. Use ↑ and ↓ to cycle suggestions. In the destination field, Space accepts and Enter saves a valid result to history and returns focus to the amount. Currency rates are fixed estimates.
+
+**Words** updates as you type. **Clock** shows local and world times. **Stopwatch** keeps elapsed time when you switch tools. **Timer** and **Alarm** use saved deadlines when browser storage is available. Keep the page open for alerts. Browser suspension, sound settings and notification permissions can delay or suppress them.
+
+## Speed
+
+**Speed** contacts Cloudflare after you start a test. Full uses substantially more data than Quick. Displayed transfer sizes exclude protocol overhead.
+
+## Building and testing
+
+Use Node 24. See [AGENTS.md](AGENTS.md) for the module map and change checklist.
 
 ```sh
 npm ci
 npm run build
 ```
 
-Use Node 24. The build creates a minified standalone bundle and a separate dist directory with content-hashed JS chunks and CSS for Pages.
-Run **npm run preview** to serve dist at http://127.0.0.1:8176/knickknacks/.
-Install Chromium with **npx playwright install chromium**, then run **npm test**.
-Set CHANNEL to chrome or msedge to use an installed browser.
+The build regenerates the tracked standalone `js/app.bundle.js` and creates `dist/` with content-hashed JS chunks and CSS for Pages. Never edit either output directly.
+Run `npm run preview` to serve `dist/` at <http://127.0.0.1:8176/knickknacks/>.
+Install Chromium with `npx playwright install chromium`, then run `npm test`.
+Set `CHANNEL` to `chrome` or `msedge` to use an installed browser.
 The synthetic video fixture is a 0.6 second 96×64 blue frame sequence with a 440 Hz tone.
-Run **node tests/bench.mjs**, **node tests/pdf-benchmark.mjs** and **node tests/tools-benchmark.mjs** for local measurements.
-For the legacy comparison, set BASELINE to an extracted f834937 site and OLD_PDF to the separate pdfjs-dist 3.11.174 build directory. Only use synthetic fixtures for that test.
+Run `node tests/bench.mjs`, `node tests/pdf-benchmark.mjs` and `node tests/tools-benchmark.mjs` for local measurements.
+For the legacy comparison, set `BASELINE` to an extracted `f834937` site and `OLD_PDF` to the separate pdfjs-dist 3.11.174 build directory. Only use synthetic fixtures for that test.
 
 Pull requests run the clean build and browser tests. The Pages job is restricted to manual runs on main with publish explicitly selected. It requires GitHub Actions as the Pages source. No settings change is performed by the build.
 
 ## Runtime dependencies
 
 SheetJS Community Edition 0.20.3 is vendored from https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js.
-The other generated libraries are copied or bundled by vendor.mjs from package-lock.json.
+The Reader uses the checked-in epub.js 0.3.93 distribution with the top-level `vendor/jszip.min.js`. The build runs `vendor.mjs` to copy or bundle npm dependencies and their notices.
 FFmpeg core 0.12.10 is the single-threaded WebAssembly build from @ffmpeg/core. See https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v0.12.10 and vendor/licenses for notices.
-Speed uses Cloudflare network traffic only after Start Test. Sizes describe configured payloads, excluding protocol overhead. Alert state uses local storage when available.
 
 ## Browser coverage and Fallow
 
-After installing dependencies and Chromium, run these commands from the checkout.
+After the production build and tests, run the following from the checkout.
 
 ```sh
-npm run build
-npm test
 npm run coverage
 npx fallow --coverage coverage/coverage-final.json --format json --quiet
 ```

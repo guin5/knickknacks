@@ -1,7 +1,6 @@
 import { addAlertStatus, enableAudioOnInteraction, ensureAudioContext, notifyAlert, playBeep, readAlertState, requestAlertPermission, saveAlertState } from './audio.js';
 import { createFsTipController, wireTimeInput } from './util.js';
 
-/* --- ALARM --- */
 try { (function() {
     const h = document.getElementById('aH'), m = document.getElementById('aM'), ampm = document.getElementById('aAmPm'), btn = document.getElementById('alarmToggle');
     let pollInterval, deadline, mode = 'idle', ringInterval, permissionRequested = false;
@@ -33,6 +32,7 @@ try { (function() {
         notifyAlert('Alarm Ringing!');
     }
 
+    // A suspended tab may wake after the target minute. An overdue active alarm still needs to ring.
     function checkAlarm() {
         if (mode === 'active' && Date.now() >= deadline) finishAlarm();
     }

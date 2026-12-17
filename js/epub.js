@@ -68,6 +68,7 @@ let bookmarks = [];
 const sessionBookmarks = new Map();
 const sessionRemovedBookmarks = new Set();
 let chapterIndexes = new Map();
+// Closing search or replacing the book invalidates pending results, even mid-chapter.
 let searchGeneration = 0;
 let fontData = new WeakMap();
 let stableCfi = '', resizeAnchor = '', pendingResize = null, resizing = false;
@@ -1018,6 +1019,8 @@ function indexChapter(currentBook, section) {
   return pending;
 }
 
+// Offsets are half-open UTF-16 ranges, matching JS regex indices and DOM text offsets.
+// A match starting exactly at a boundary belongs to the next text node.
 function textNodeAt(nodes, offset) {
   let low = 0, high = nodes.length;
   while (low < high) {
@@ -1154,6 +1157,8 @@ new MutationObserver(applyTheme).observe(document.documentElement, { attributes:
 
 // A tab can be hidden while a book is open; only resize when it has real dimensions.
 let lastWidth = 0, lastHeight = 0;
+// Keep the first stable EPUB location (CFI) across a resize burst. Intermediate layouts
+// can report a different page before the final viewport dimensions settle.
 function queueReaderResize(width, height) {
   if (!rendition?.manager?.isRendered() || width <= 0 || height <= 0) return;
   if (width === lastWidth && height === lastHeight) {

@@ -1,3 +1,15 @@
+/**
+ * Copy once per source so pdf-lib can reuse shared resources across pages.
+ * A moved page keeps its original file and zero-based index. Its array slot sets output order.
+ * @param {typeof import("pdf-lib")} library
+ * @param {Record<string, File>} sources
+ * @param {Array<{homeDocId: string, pageIdx: number}>} ordered
+ * @param {object} hooks
+ * @param {(count: number|null) => void} hooks.progress Receives null before serialization.
+ * @param {() => Promise<void>} hooks.yieldControl
+ * @param {() => void} hooks.checkCancelled Throws on cancellation.
+ * @returns {Promise<Uint8Array>}
+ */
 export async function mergePdfPages(library, sources, ordered, { progress, yieldControl, checkCancelled }) {
   const groups = new Map();
   ordered.forEach(({ homeDocId, pageIdx }, position) => {

@@ -1,6 +1,7 @@
 import {copyFileSync, readFileSync, writeFileSync, readdirSync, mkdirSync} from 'node:fs';
 import {build} from 'esbuild';
 
+// Keys refer to installed packages. Keep copied paths in sync with runtime loaders and Fallow exclusions.
 const assets = {
   'pdf-lib': 'dist/pdf-lib.min.js',
   '@pdf-lib/fontkit': 'dist/fontkit.umd.min.js',

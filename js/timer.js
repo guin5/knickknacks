@@ -1,7 +1,6 @@
 import { addAlertStatus, enableAudioOnInteraction, ensureAudioContext, notifyAlert, playBeep, readAlertState, requestAlertPermission, saveAlertState } from './audio.js';
 import { createFsTipController, wireTimeInput } from './util.js';
 
-/* --- TIMER --- */
 try { (function() {
   let remainingMs = 0, deadline = 0, tickTimeout, mode = 'idle', alarmInterval, permissionRequested = false;
   const btn = document.getElementById('timerToggle'), tH = document.getElementById('tH'), tM = document.getElementById('tM'), tS = document.getElementById('tS');
@@ -83,6 +82,7 @@ try { (function() {
     notifyAlert('Timer finished!');
   }
 
+  // A throttled timeout can miss several ticks. Recompute from the persisted wall-clock deadline.
   function updateTimer() {
     clearTimeout(tickTimeout);
     if (mode !== 'running') return;

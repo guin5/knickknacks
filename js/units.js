@@ -1,4 +1,3 @@
-/* --- UNITS CONVERTER --- */
 try { (function() {
   const unitDB = {
       meter: { cat: 'length', factor: 1, names: ['m', 'meter', 'meters', 'metre', 'metres'], display: 'meters' },
@@ -34,6 +33,7 @@ try { (function() {
   const resultDisplay = document.getElementById('result-display');
   const historyContainer = document.getElementById('history-container');
 
+  // Cycling changes the preview only. Keep the typed query and accepted unit separate.
   const srcState = { input: document.getElementById('src-in'), ghost: document.getElementById('src-ghost'), measure: document.getElementById('src-measure'), query: '', matches: [], selectedIdx: 0, acceptedUnit: null };
   const destState = { input: document.getElementById('dest-in'), ghost: document.getElementById('dest-ghost'), measure: document.getElementById('dest-measure'), query: '', matches: [], selectedIdx: 0, acceptedUnit: null };
 
@@ -44,6 +44,7 @@ try { (function() {
   hint.textContent = 'Space to jump · Try 1,000.5 or 2e-3';
   resultDisplay.setAttribute('aria-live', 'polite');
 
+  // The first alias drives both ghost text and conversion previews. Prefer short exact symbols.
   function findMatches(query) {
       if (!query) return [];
       let results = [];
@@ -142,6 +143,8 @@ try { (function() {
       if (save && formatted) commitToHistory(formatted);
   }
 
+  // Let Tab move focus natively in both directions. Only forward Tab accepts a suggestion.
+  // Space accepts the destination without saving. Enter also saves and returns to the amount.
   function handleUnitKeydown(e, state, previous) {
       if (e.isComposing) return;
       if (e.key === 'Tab') {
@@ -168,6 +171,7 @@ try { (function() {
       return val * (src.factor / dest.factor);
   }
 
+  // Validate grouping before stripping commas. Capture the mantissa alone for the underflow check.
   const amountPattern = /^([+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+))(?:e[+-]?\d+)?$/i;
   function parseAmount(text) {
       const value = text.trim();
@@ -180,6 +184,7 @@ try { (function() {
   }
 
   let decimal;
+  // Both signs share the same thresholds. Handle ±0 before testing for tiny magnitudes.
   function formatResult(value) {
       if (value === 0) return '0';
       const magnitude = Math.abs(value);
@@ -196,6 +201,7 @@ try { (function() {
       return decimal.format(value);
   }
 
+  // Keep partial exponents editable (e.g. "2e-"). Expose the error once focus leaves the field.
   function amountError(message) {
       numIn.setCustomValidity(message);
       const show = !!message && document.activeElement !== numIn;
@@ -207,6 +213,7 @@ try { (function() {
       }
   }
 
+  // Temperature offsets can legitimately map a nonzero input to zero.
   function lostMagnitude(input, output, from) {
       return output === 0 && input !== 0 && unitDB[from].cat !== 'temp';
   }
@@ -236,6 +243,10 @@ try { (function() {
       resultDisplay.classList.add('error', 'show', 'bounce');
   }
 
+  /**
+   * Refresh the preview. Returns a history value only when both units are accepted.
+   * @returns {string|undefined}
+   */
   function calculate() {
       resultDisplay.classList.remove('error', 'preview', 'show', 'bounce');
       resultDisplay.textContent = '';
@@ -281,6 +292,7 @@ try { (function() {
       calculate();
   }
 
+  // Move focus only for a complete amount and exact alias. An unfinished exponent can still grow.
   function splitAmountAndUnit(text) {
       const match = text.trim().match(/^([+\-\d.,]+(?:e[+-]?\d+)?)\s*([a-z°$€£¥₹]+)$/i);
       if (!match || !Number.isFinite(parseAmount(match[1]))) return;

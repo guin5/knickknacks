@@ -7,6 +7,7 @@ export function configurePdfWorker() {
 }
 
 const scripts = new Map();
+/** Share one in-flight load per URL. Evict failures so Retry can issue a fresh request. */
 export function loadScript(url) {
   if (scripts.has(url)) return scripts.get(url);
   const pending = new Promise((resolve, reject) => {
@@ -27,6 +28,7 @@ export function loadScript(url) {
     document.head.appendChild(script);
   });
   scripts.set(url, pending);
+  // Local file origins restrict module workers. Resolve only after the fallback is registered.
   if (url === PDF_JS_URL && location.protocol === 'file:') {
     const local = pending.then(() => loadScript('./vendor/pdf-local-worker.js'))
       .catch(error => { scripts.delete(url); throw error; });
@@ -63,18 +65,14 @@ export function setFileToolBusy(prefix, busy, { disabled = busy } = {}) {
 
 export function yieldToBrowser() { return new Promise(resolve => setTimeout(resolve, 0)); }
 
-// --- Hardware-aware file-size limits ---
-// All file processing happens client-side, so oversized files blow up RAM
-// (full ArrayBuffer + decoded bitmaps) and CPU (parse/render), which
-// freezes or crashes the tab. We scale caps to the device's reported RAM
-// (navigator.deviceMemory is Chromium-only; fall back to a safe 4 GB).
+// deviceMemory is an optional estimate. The 4 GB fallback cannot predict free memory.
 function getDeviceRamGB() { return (navigator.deviceMemory && navigator.deviceMemory > 0) ? navigator.deviceMemory : 4; }
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 const RAM_GB = getDeviceRamGB();
 
 // Convert/Files tab: keep the enforced cap aligned with the upload instructions.
 export const MAX_CONVERT_MB = 50;
-// Merge/Reorder PDF tab: held decompressed in memory by two libs.
+// Budget combined originals separately from decoded raster pixels.
 export const MAX_MERGE_MB = clamp(Math.round(RAM_GB * 25), 50, 200);
 // Raster images: cap decoded pixel count so the bitmap/canvas fit in RAM.
 export const MAX_RASTER_MP = clamp(Math.round(RAM_GB * 30), 25, 200);

@@ -1,13 +1,16 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import workerSource from 'ffmpeg-worker-source';
 
+// A Blob worker cannot import the core from a file URL. Keep the CDN pin in sync with @ffmpeg/core.
 const CORE_URL = location.protocol === 'file:' ? 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.js'
   : new URL('./vendor/ffmpeg-core.js', document.baseURI).href;
+// Uppercase V skips cover art. Silent videos are valid, but MP3 extraction requires audio.
 const VIDEO_STREAMS = ['-map', '0:V:0', '-map', '0:a:0?'];
 
 const FORMATS = {
   mp4: {
     type: 'video/mp4',
+    // Pad odd dimensions for 4:2:0 chroma without cropping or stretching the frame.
     args: [...VIDEO_STREAMS, '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', 'libx264',
       '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart'],
   },

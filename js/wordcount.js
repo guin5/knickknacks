@@ -68,6 +68,7 @@ function render({text}, {words, chars, charsNoSpace, sentences, paragraphs, spli
   stats.removeAttribute('aria-busy');
 }
 
+// Bound the queue to one active count and the newest edit. Ignore stale replies even during debounce.
 let worker, workerFailed = false, activeJob, pendingJob, version = 0;
 let debounce;
 

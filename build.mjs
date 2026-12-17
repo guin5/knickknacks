@@ -1,3 +1,4 @@
+// This side-effect import regenerates vendor assets before the license read and site copy.
 import './vendor.mjs';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
@@ -33,12 +34,14 @@ const app = {
 };
 const measure = process.argv.includes('--coverage');
 const site = measure ? 'coverage/site' : 'dist';
+// Root index.html needs a classic script for file URLs. Coverage only replaces its own site.
 if (!measure) await build(app);
 
 import { cp, mkdir, writeFile, rm } from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 await rm(site,{recursive:true,force:true});
 await mkdir(site+'/js',{recursive:true});
+// The PDF worker is loaded by URL outside the app graph. Copy its relative imports at stable paths.
 for (const path of ['vendor','fonts','js/pdf-export-worker.js','js/pdf-copy.js'])
   await cp(path,site+'/'+path,{recursive:true});
 const {outfile,...options}=app;

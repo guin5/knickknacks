@@ -1,4 +1,5 @@
-// Audio Context & Notifications for Timer/Alarm
+// Timer and Alarm share a mute state and one context. Resume it from a user gesture
+// because browsers can suspend audio created before interaction.
 let audioCtx, isMuted = false;
 document.querySelectorAll('.muteToggle').forEach(btn => {
     btn.addEventListener('click', () => {
