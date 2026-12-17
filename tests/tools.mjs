@@ -17,8 +17,95 @@ async function waitText(selector, value) {
   await page.waitForFunction(({selector,value}) => document.querySelector(selector)?.textContent === value, {selector,value});
 }
 
+async function checkAmounts() {
+  const amount = page.locator('#num-in'), from = page.locator('#src-in');
+  const to = page.locator('#dest-in'), result = page.locator('#result-display');
+  await amount.fill('  -1.25E+3 mm  ');
+  assert.equal(await amount.inputValue(), '-1.25E+3');
+  assert.equal(await from.inputValue(), 'mm');
+  await from.press('Enter');
+  await to.fill('m');
+  assert.equal(await result.textContent(), '-1.25 meters');
+  await to.press('Enter');
+  assert.equal(await page.locator('.history-item .dest-part').first().textContent(), '-1.25 m');
+  assert.equal(await result.textContent(), '');
+  await amount.fill('2');
+  assert.equal(await result.textContent(), '', 'No stale destination after saving');
+  await from.fill('m');
+  await from.press('Tab');
+  await to.fill('m');
+  await amount.fill('');
+  await amount.pressSequentially('-2.5e-');
+  assert.equal(await amount.evaluate(el=>el === document.activeElement),true);
+  assert.equal(await result.textContent(),'');
+  await amount.press('Tab');
+  assert.match(await result.textContent(),/valid number/);
+  assert.equal(await amount.getAttribute('aria-invalid'),'true');
+  await amount.press('End');
+  await amount.press('3');
+  assert.equal(await result.textContent(),'-0.0025 meters');
+  assert.equal(await amount.getAttribute('aria-invalid'),'false');
+  for (const [input,expected] of [
+    ['0','0'], ['-0e-12','0'], ['-12.5','-12.5'], ['-.5E+2','-50'],
+    ['1,200.5e-1','120.05'], ['-1e-7','-0.0000001'], ['-1e9','-1000000000'],
+    ['999999999','999999999'], ['1.2345678e-13','1.2345678e-13']
+  ]) {
+    await amount.fill(input);
+    assert.equal(await result.textContent(),expected+' meters',input);
+  }
+  for (const input of ['1e','1e+','1e--2','1e2e3','1e3junk','1e309','-1e-400']) {
+    await amount.fill(input);
+    await amount.press('Tab');
+    assert.match(await result.textContent(),/valid number|range/,input);
+  }
+  await from.fill('km');
+  await from.press('Tab');
+  await to.fill('mm');
+  await amount.fill('1e308');
+  await amount.press('Tab');
+  assert.match(await result.textContent(),/range/);
+  await to.press('Enter');
+  assert.equal(await page.locator('.history-item').count(),1);
+  await from.fill('mm');
+  await to.fill('km');
+  await amount.fill('1e-320');
+  await amount.press('Tab');
+  assert.match(await result.textContent(),/range/);
+  await from.fill('F');
+  await to.fill('F');
+  await amount.fill('1e-15');
+  assert.equal(await result.textContent(),'1e-15 °F');
+  await amount.fill('0');
+  await to.fill('C');
+  await from.fill('F');
+  await amount.fill('32');
+  assert.equal(await result.textContent(),'0 °C');
+  await amount.fill('1e307');
+  assert.match(await result.textContent(),/^5\.5555556e\+306 °C$/);
+  await from.fill('C');
+  await to.fill('F');
+  await amount.fill('5e307');
+  assert.equal(await result.textContent(),'9e+307 °F');
+  await amount.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true})));
+  assert.equal(await amount.evaluate(el=>el === document.activeElement),true);
+  await amount.fill('1E+2');
+  await from.fill('mm');
+  await to.fill('m');
+  await to.press('Enter');
+  assert.equal(await page.locator('.history-item .dest-part').first().textContent(),'0.1 m');
+  await amount.fill('2');
+  await from.fill('m');
+  await from.press('Space');
+  await to.fill('kg');
+  await to.press('Enter');
+  assert.match(await result.textContent(),/mismatched/);
+  assert.equal(await page.locator('.history-item').count(),2);
+  await page.reload();
+}
+
 try {
   await open('units');
+  await checkAmounts();
   await page.locator('#num-in').fill('1,000');
   await page.locator('#num-in').press('Tab');
   assert.equal(await page.locator('#src-in').evaluate(node => node === document.activeElement), true);
@@ -29,6 +116,7 @@ try {
   await page.locator('#dest-in').press('Shift+Tab');
   assert.equal(await page.locator('#src-in').evaluate(node => node === document.activeElement), true);
   await page.locator('#num-in').fill('12,34');
+  await page.locator('#num-in').press('Tab');
   assert.match(await page.locator('#result-display').textContent(), /valid number/);
   await page.locator('#num-in').fill('300');
   await page.locator('#src-in').fill('K');

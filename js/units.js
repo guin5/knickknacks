@@ -1,6 +1,5 @@
 /* --- UNITS CONVERTER --- */
 try { (function() {
-  const catNames = { length: 'length', mass: 'weight', temp: 'temperature', time: 'time', currency: 'currency', volume: 'volume' };
   const unitDB = {
       meter: { cat: 'length', factor: 1, names: ['m', 'meter', 'meters', 'metre', 'metres'], display: 'meters' },
       kilometer: { cat: 'length', factor: 1000, names: ['km', 'kilometer', 'kilometers'], display: 'kilometers' },
@@ -42,7 +41,7 @@ try { (function() {
   numIn.setAttribute('aria-describedby', 'unit-input-hint');
   const hint = document.querySelector('#tab-units .hint-text');
   hint.id = 'unit-input-hint';
-  hint.textContent = 'Space to jump · Decimal point, commas for thousands';
+  hint.textContent = 'Space to jump · Try 1,000.5 or 2e-3';
   resultDisplay.setAttribute('aria-live', 'polite');
 
   function findMatches(query) {
@@ -94,92 +93,174 @@ try { (function() {
       return cfg ? (cfg.srcToDest[srcUnitId] || cfg.default) : 'm';
   }
 
-  function handleUnitInputEvent(e, state) {
-      let val = state.input.value;
-      if (state === srcState) {
-          const lowerVal = val.toLowerCase();
-          if (lowerVal.endsWith('to') || lowerVal.endsWith(' to')) {
-              const prefix = val.slice(0, -(lowerVal.endsWith(' to') ? 3 : 2)).trim();
-              if (prefix.length > 0 && findMatches(prefix).length > 0) {
-                  state.input.value = prefix; state.query = prefix; state.matches = findMatches(prefix); state.selectedIdx = 0; 
-                  const accepted = acceptCompletion(state, destState.input);
-                  if (accepted) { if (destState.acceptedUnit && unitDB[destState.acceptedUnit].cat !== accepted.cat) { destState.input.value = ''; destState.query = ''; destState.acceptedUnit = null; } }
-                  calculate(); return; 
-              }
-          }
-      }
-      state.query = val; state.acceptedUnit = null; state.matches = findMatches(state.query); state.selectedIdx = 0; updateUI(state); calculate();
+  function resetUnit(state) {
+      Object.assign(state, { query: '', acceptedUnit: null, matches: [], selectedIdx: 0 });
+      state.input.value = '';
+      updateUI(state);
   }
 
-  function handleUnitKeydown(e, state, nextEl, prevEl, isDest) {
+  function selectSource() {
+      const accepted = acceptCompletion(srcState, destState.input);
+      const previous = unitDB[destState.acceptedUnit];
+      if (accepted && previous && previous.cat !== accepted.cat) resetUnit(destState);
+      updateUI(destState);
+  }
+
+  function setQuery(state, query) {
+      state.input.value = query;
+      Object.assign(state, { query, matches: findMatches(query), acceptedUnit: null, selectedIdx: 0 });
+      updateUI(state);
+  }
+
+  function handleUnitInputEvent(state) {
+      const value = state.input.value;
+      const prefix = state === srcState && value.match(/^(.+?)\s*to$/i)?.[1];
+      if (prefix && findMatches(prefix).length) {
+          setQuery(state, prefix);
+          selectSource();
+      } else {
+          setQuery(state, value);
+      }
+      calculate();
+  }
+
+  function cycleMatch(state, step) {
+      const count = state.matches.length;
+      if (!count) return;
+      state.selectedIdx = (state.selectedIdx + step + count) % count;
+      updateUI(state);
+      calculate();
+  }
+
+  function finishUnit(state, save) {
+      if (state === srcState) selectSource();
+      else {
+          acceptCompletion(srcState, null);
+          acceptCompletion(destState, null);
+      }
+      const formatted = calculate();
+      if (save && formatted) commitToHistory(formatted);
+  }
+
+  function handleUnitKeydown(e, state, previous) {
+      if (e.isComposing) return;
       if (e.key === 'Tab') {
           if (!e.shiftKey) { acceptCompletion(state, null); calculate(); }
           return;
       }
-      if (e.key === 'Enter' || e.key === ' ') {
-          if (isDest && e.key === 'Enter') { e.preventDefault(); acceptCompletion(state, nextEl); calculate(); commitToHistory(); return; }
-          e.preventDefault(); const accepted = acceptCompletion(state, nextEl);
-          if (!isDest && accepted) { if (destState.acceptedUnit && unitDB[destState.acceptedUnit].cat !== accepted.cat) { destState.input.value = ''; destState.query = ''; destState.acceptedUnit = null; } }
-          calculate();
-      } else if (e.key === 'ArrowDown') { e.preventDefault(); if (state.matches.length > 0) { state.selectedIdx = (state.selectedIdx + 1) % state.matches.length; updateUI(state); calculate(); }
-      } else if (e.key === 'ArrowUp') { e.preventDefault(); if (state.matches.length > 0) { state.selectedIdx = (state.selectedIdx - 1 + state.matches.length) % state.matches.length; updateUI(state); calculate(); }
-      } else if (e.key === 'Backspace' && state.input.value === '') { e.preventDefault(); if (prevEl) prevEl.focus(); }
+      if (e.key === 'Enter' || e.key === ' ') finishUnit(state, state === destState && e.key === 'Enter');
+      else if (e.key === 'ArrowDown') cycleMatch(state, 1);
+      else if (e.key === 'ArrowUp') cycleMatch(state, -1);
+      else if (e.key === 'Backspace' && !state.input.value) previous.focus();
+      else return;
+      e.preventDefault();
   }
 
   // fallow-ignore-next-line complexity
   function doMath(val, srcUnitId, destUnitId) {
       const src = unitDB[srcUnitId], dest = unitDB[destUnitId];
+      if (srcUnitId === destUnitId) return val;
       if (src.cat === 'temp') {
           let c = val;
-          if (srcUnitId === 'fahrenheit') c = (val - 32) * 5/9; else if (srcUnitId === 'kelvin') c = val - 273.15;
-          if (destUnitId === 'celsius') return c; if (destUnitId === 'fahrenheit') return (c * 9/5) + 32; if (destUnitId === 'kelvin') return c + 273.15;
+          if (srcUnitId === 'fahrenheit') c = (val - 32) / 1.8; else if (srcUnitId === 'kelvin') c = val - 273.15;
+          if (destUnitId === 'celsius') return c; if (destUnitId === 'fahrenheit') return (c * 1.8) + 32; if (destUnitId === 'kelvin') return c + 273.15;
       } 
       return val * (src.factor / dest.factor);
   }
 
-  // Accept ungrouped decimals or three-digit comma groups, optionally with an exponent.
+  const amountPattern = /^([+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+))(?:e[+-]?\d+)?$/i;
   function parseAmount(text) {
       const value = text.trim();
-      if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) return NaN;
-      return Number(value.replace(/,/g, ''));
+      const match = amountPattern.exec(value);
+      if (!match) return NaN;
+      const number = Number(value.replace(/,/g, ''));
+      // A nonzero mantissa that rounds to zero is outside Number's range.
+      if (number === 0 && /[1-9]/.test(match[1])) return NaN;
+      return number;
   }
 
+  let decimal;
   function formatResult(value) {
+      if (value === 0) return '0';
       const magnitude = Math.abs(value);
-      return (magnitude > 0 && magnitude < 0.000001 || magnitude > 999999999)
-          ? value.toExponential(4) : Number(value.toPrecision(8)).toString();
+      if (magnitude < 1e-9 || magnitude >= 1e12) {
+          const [digits, exponent] = value.toExponential(7).split('e');
+          return Number(digits) + 'e' + exponent;
+      }
+      return formatDecimal(value);
+  }
+
+  function formatDecimal(value) {
+      if (Number.isInteger(value)) return String(value);
+      decimal ??= new Intl.NumberFormat('en-US', { useGrouping: false, maximumSignificantDigits: 8 });
+      return decimal.format(value);
+  }
+
+  function amountError(message) {
+      numIn.setCustomValidity(message);
+      const show = !!message && document.activeElement !== numIn;
+      numIn.setAttribute('aria-invalid', String(show));
+      numIn.setAttribute('aria-describedby', show ? 'unit-input-hint result-display' : 'unit-input-hint');
+      if (show) {
+          resultDisplay.textContent = message;
+          resultDisplay.classList.add('error','show');
+      }
+  }
+
+  function lostMagnitude(input, output, from) {
+      return output === 0 && input !== 0 && unitDB[from].cat !== 'temp';
+  }
+
+  function conversion(value, from, to) {
+      const result = doMath(value, from, to);
+      if (!Number.isFinite(result) || lostMagnitude(value, result, from)) {
+          amountError('Result outside numeric range. Try a different amount or unit.');
+          return null;
+      }
+      return formatResult(result);
+  }
+
+  function selectedUnit(state) {
+      return state.acceptedUnit || state.matches[state.selectedIdx]?.unitId;
+  }
+
+  function destination(from) {
+      if (destState.query) return selectedUnit(destState);
+      const abbreviation = getDefaultDestAbbrev(from, unitDB[from].cat);
+      return findMatches(abbreviation)[0]?.unitId;
+  }
+
+  function showMismatch() {
+      if (!srcState.acceptedUnit || !destState.acceptedUnit) return;
+      resultDisplay.textContent = 'Hmm, mismatched categories.';
+      resultDisplay.classList.add('error', 'show', 'bounce');
   }
 
   function calculate() {
       resultDisplay.classList.remove('error', 'preview', 'show', 'bounce');
+      resultDisplay.textContent = '';
+      amountError('');
+      if (!numIn.value.trim()) return;
       const val = parseAmount(numIn.value);
-      let srcUnitId = srcState.acceptedUnit; if (!srcUnitId && srcState.matches.length > 0) srcUnitId = srcState.matches[srcState.selectedIdx].unitId;
       if (!Number.isFinite(val)) {
-          if (numIn.value.trim()) {
-              resultDisplay.textContent = 'Enter a valid number (e.g. 1,000.5).';
-              resultDisplay.classList.add('error', 'show');
-          }
+          amountError('Enter a valid number within range, such as 1,000.5 or 2e-3.');
           return;
       }
-      if (!srcUnitId) return;
-      let destUnitId = destState.acceptedUnit, isPreview = (!srcState.acceptedUnit || !destState.acceptedUnit);
-      if (!destUnitId) {
-          if (destState.matches.length > 0) { destUnitId = destState.matches[destState.selectedIdx].unitId; isPreview = true; } 
-          else if (destState.query === '') { destUnitId = findMatches(getDefaultDestAbbrev(srcUnitId, unitDB[srcUnitId].cat))[0]?.unitId; isPreview = true; } 
-          else return; 
-      }
-      if (!destUnitId || unitDB[srcUnitId].cat !== unitDB[destUnitId].cat) return;
-      const outVal = doMath(val, srcUnitId, destUnitId), formatted = formatResult(outVal);
-      resultDisplay.textContent = `${formatted} ${unitDB[destUnitId].display}${unitDB[destUnitId].cat === "currency" ? " (estimate)" : ""}`;
-      if (isPreview) resultDisplay.classList.add('preview'); resultDisplay.classList.add('show');
+      const from = selectedUnit(srcState);
+      if (!from) return;
+      const to = destination(from);
+      if (!to) return;
+      if (unitDB[from].cat !== unitDB[to].cat) return showMismatch();
+      const formatted = conversion(val, from, to);
+      if (formatted === null) return;
+      resultDisplay.textContent = formatted + ' ' + unitDB[to].display + (unitDB[to].cat === 'currency' ? ' (estimate)' : '');
+      resultDisplay.classList.add('show');
+      if (srcState.acceptedUnit && destState.acceptedUnit) return formatted;
+      resultDisplay.classList.add('preview');
   }
 
-  function commitToHistory() {
-      const val = parseAmount(numIn.value);
-      if (!Number.isFinite(val) || !srcState.acceptedUnit || !destState.acceptedUnit) return;
-      const src = unitDB[srcState.acceptedUnit], dest = unitDB[destState.acceptedUnit];
-      if (src.cat !== dest.cat) { resultDisplay.classList.remove('preview'); resultDisplay.textContent = `Hmm, mismatched categories.`; resultDisplay.classList.add('error', 'show', 'bounce'); return; }
-      const outVal = doMath(val, srcState.acceptedUnit, destState.acceptedUnit), formatted = formatResult(outVal);
+  function commitToHistory(formatted) {
+      const dest = unitDB[destState.acceptedUnit];
       const item = document.createElement('div'); item.className = 'history-item';
       const srcPart = document.createElement('span');
       srcPart.className = 'src-part';
@@ -192,19 +273,42 @@ try { (function() {
       destPart.textContent = `${formatted} ${destState.input.value}${dest.cat === "currency" ? " (estimate)" : ""}`;
       item.append(srcPart, equals, destPart);
       historyContainer.prepend(item);
-      numIn.value = ''; srcState.input.value = ''; destState.input.value = ''; srcState.query = ''; destState.query = ''; srcState.acceptedUnit = null; destState.acceptedUnit = null;
-      updateUI(srcState); updateUI(destState); updateMeasure(numIn, numMeasure, null); numIn.focus();
-      resultDisplay.classList.remove('preview'); resultDisplay.classList.add('bounce'); setTimeout(() => { resultDisplay.classList.remove('bounce'); calculate(); }, 400);
+      numIn.value = '';
+      resetUnit(srcState);
+      resetUnit(destState);
+      updateMeasure(numIn, numMeasure, null);
+      numIn.focus();
+      calculate();
   }
 
-  numIn.addEventListener('input', () => {
-      const match = numIn.value.match(/^([+-]?[\d,.]+(?:e[+-]?\d+)?)\s*([a-zA-Z°$€£¥₹]+)$/);
-      if (match && Number.isFinite(parseAmount(match[1])) && findMatches(match[2]).some(unit => unit.matchStr === match[2].toLowerCase())) { srcState.acceptedUnit = null; srcState.selectedIdx = 0; numIn.value = match[1]; srcState.input.value = match[2]; srcState.query = match[2]; srcState.matches = findMatches(srcState.query); srcState.input.focus(); updateUI(srcState); }
-      updateMeasure(numIn, numMeasure, null); calculate();
+  function splitAmountAndUnit(text) {
+      const match = text.trim().match(/^([+\-\d.,]+(?:e[+-]?\d+)?)\s*([a-z°$€£¥₹]+)$/i);
+      if (!match || !Number.isFinite(parseAmount(match[1]))) return;
+      const [,amount,unit] = match;
+      if (findMatches(unit).some(candidate => candidate.matchStr === unit.toLowerCase())) return {amount, unit};
+  }
+
+  function onAmountInput(event) {
+      if (event.isComposing) return;
+      const parts = splitAmountAndUnit(numIn.value);
+      if (parts) {
+          numIn.value = parts.amount;
+          setQuery(srcState, parts.unit);
+          srcState.input.focus();
+      }
+      updateMeasure(numIn, numMeasure, null);
+      calculate();
+  }
+  numIn.addEventListener('input', onAmountInput);
+  numIn.addEventListener('compositionend', onAmountInput);
+  numIn.addEventListener('blur', calculate);
+  numIn.addEventListener('keydown', e => {
+      if (e.isComposing || !['Enter', ' '].includes(e.key)) return;
+      e.preventDefault();
+      if (numIn.value) srcState.input.focus();
   });
-  numIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (numIn.value) srcState.input.focus(); } });
-  srcState.input.addEventListener('input', (e) => handleUnitInputEvent(e, srcState));
-  srcState.input.addEventListener('keydown', (e) => handleUnitKeydown(e, srcState, destState.input, numIn, false));
-  destState.input.addEventListener('input', (e) => handleUnitInputEvent(e, destState));
-  destState.input.addEventListener('keydown', (e) => handleUnitKeydown(e, destState, null, srcState.input, true));
+  srcState.input.addEventListener('input', () => handleUnitInputEvent(srcState));
+  srcState.input.addEventListener('keydown', (e) => handleUnitKeydown(e, srcState, numIn));
+  destState.input.addEventListener('input', () => handleUnitInputEvent(destState));
+  destState.input.addEventListener('keydown', (e) => handleUnitKeydown(e, destState, srcState.input));
 })(); } catch (e) { console.error('Units converter failed to init', e); }
