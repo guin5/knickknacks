@@ -42,7 +42,11 @@ await page.waitForURL('**/#units');
 await page.goBack();await page.waitForURL('**/#speed');
 await page.goForward();await page.waitForURL('**/#units');
 await page.locator('.wordmark').click();
-await page.locator('.home-group a').first().focus();
+// The hash changes before the hashchange handler reveals Home. Hidden links cannot take focus.
+const firstTool=page.locator('.home-group a').first();
+await firstTool.waitFor({state:'visible'});
+await firstTool.focus();
+assert(await firstTool.evaluate(link=>link===document.activeElement));
 await page.keyboard.press('Enter');
 await page.waitForURL('**/#files');
 await reloadPage(page);
