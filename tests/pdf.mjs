@@ -1,3 +1,4 @@
+import {startCoverage, saveCoverage} from './coverage.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -8,6 +9,7 @@ const { PDFDocument, StandardFonts } = require('../vendor/pdf-lib.min.js');
 const base = process.env.BASE_URL || 'http://localhost:8000/';
 const browser = await chromium.launch({ channel: process.env.CHANNEL || undefined });
 const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+await startCoverage(page);
 
 async function fixture(name, count, widthOffset) {
   const pdf = await PDFDocument.create();
@@ -114,6 +116,7 @@ try {
   assert.deepEqual(actualText, expected.map(item => item.text));
   assert.match(await page.locator('#mrSizePreview').textContent(), /Output:.*bytes/);
   console.log('PDF regression passed: lazy previews, cross-file moves, removal/undo, cancellation, retry and 99-page output order.');
+  await saveCoverage(page);
 } finally {
   await browser.close();
 }

@@ -2,7 +2,9 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {extname,resolve,sep} from 'node:path';
 import {spawn} from 'node:child_process';
-const root=resolve('dist');
+const measure=process.argv.includes('--coverage');
+if(measure) process.env.COLLECT_COVERAGE='1';
+const root=resolve(measure?'coverage/site':'dist');
 const types={'.html':'text/html','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.woff2':'font/woff2'};
 const server=createServer(async(req,res)=>{
   try{
@@ -21,10 +23,12 @@ server.listen(preview?8176:0,'127.0.0.1',async()=>{
   console.log(process.env.BASE_URL);
   if(preview)return;
   const args=process.argv.slice(2);
-  for(const name of args.length?args:['integration','pdf','reader','tools']){
+  const suites=(!measure && args.length)?args:['integration','pdf','reader','tools'];
+  for(const name of suites){
     console.log('Testing',name);
     const code=await new Promise(done=>spawn(process.execPath,['tests/'+name+'.mjs'],{stdio:'inherit'}).once('exit',done));
     if(code!==0)process.exitCode=1;
   }
   server.close();
+  if(measure && !process.exitCode) await (await import('./coverage.mjs')).mergeCoverage(suites);
 });

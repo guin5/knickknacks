@@ -31,22 +31,24 @@ const app = {
     },
   }],
 };
-await build(app);
+const measure = process.argv.includes('--coverage');
+const site = measure ? 'coverage/site' : 'dist';
+if (!measure) await build(app);
 
 import { cp, mkdir, writeFile, rm } from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-await rm('dist',{recursive:true,force:true});
-await mkdir('dist/js',{recursive:true});
+await rm(site,{recursive:true,force:true});
+await mkdir(site+'/js',{recursive:true});
 for (const path of ['vendor','fonts','js/pdf-export-worker.js','js/pdf-copy.js'])
-  await cp(path,'dist/'+path,{recursive:true});
+  await cp(path,site+'/'+path,{recursive:true});
 const {outfile,...options}=app;
-const {metafile}=await build({...options,format:'esm',splitting:true,outdir:'dist/js',
+const {metafile}=await build({...options,minify:!measure,sourcemap:measure ? 'external' : false,format:'esm',splitting:true,outdir:site+'/js',
   entryNames:'[name]-[hash]',chunkNames:'[name]-[hash]',metafile:true});
 const entry=Object.keys(metafile.outputs).find(key=>metafile.outputs[key].entryPoint==='js/app.js');
 const preload=metafile.outputs[entry].imports.filter(i=>i.kind==='import-statement')
-  .map(i=>'<link rel="modulepreload" href="'+i.path.slice(5)+'">').join('\n');
+  .map(i=>'<link rel="modulepreload" href="'+i.path.slice(site.length + 1)+'">').join('\n');
 const css=(await readFile('style.css','utf8')).replaceAll('\r\n','\n');
 const style='style-'+createHash('sha256').update(css).digest('hex').slice(0,12)+'.css';
-await writeFile('dist/'+style,css);
-await writeFile('dist/index.html',(await readFile('index.html','utf8')).replace('style.css',style).replace('</head>',preload+'\n</head>')
-  .replace('defer src="js/app.bundle.js"','type="module" src="'+entry.slice(5)+'"'));
+await writeFile(site+'/'+style,css);
+await writeFile(site+'/index.html',(await readFile('index.html','utf8')).replace('style.css',style).replace('</head>',preload+'\n</head>')
+  .replace('defer src="js/app.bundle.js"','type="module" src="'+entry.slice(site.length + 1)+'"'));

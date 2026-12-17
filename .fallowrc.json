@@ -1,6 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-  "entry": ["index.html", "js/app.js"],
+  "entry": [
+    "index.html",
+    "js/app.js",
+    "js/pdf-export-worker.js",
+    "tests/*-benchmark.mjs",
+    "tests/bench.mjs",
+    "tests/tools.mjs",
+    "tests/reader.mjs",
+    "tests/pdf.mjs",
+    "tests/integration.mjs"
+  ],
   "rules": {
     "unused-files": "error",
     "unused-exports": "error",
@@ -9,5 +19,27 @@
     "duplicate-exports": "error",
     "stale-suppressions": "warn"
   },
-  "ignoreExportsUsedInFile": true
+  "ignoreExportsUsedInFile": true,
+  "ignorePatterns": [
+    "vendor/**",
+    "js/app.bundle.js",
+    "dist/**",
+    "coverage/**"
+  ],
+  "ignoreDependencies": [
+    "ffmpeg-worker-source",
+    "@cloudflare/speedtest",
+    "@ffmpeg/core",
+    "@fontsource-variable/inter",
+    "@fontsource-variable/jetbrains-mono",
+    "@fontsource/instrument-serif",
+    "@pdf-lib/fontkit",
+    "heic2any",
+    "mammoth",
+    "pdfjs-dist",
+    "sortablejs",
+    "turndown",
+    "utif",
+    "pako"
+  ]
 }

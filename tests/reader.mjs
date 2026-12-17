@@ -1,3 +1,4 @@
+import {startCoverage, saveCoverage, reloadPage} from './coverage.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import JSZip from 'jszip';
@@ -29,6 +30,7 @@ const browser = await chromium.launch({ channel: process.env.CHANNEL || undefine
 try {
   const context = await browser.newContext({ viewport: { width: 1000, height: 800 } });
   const page = await context.newPage();
+  await startCoverage(page);
   await page.goto(`${baseURL}#epub`);
   await page.waitForFunction(() => !document.querySelector('#epubBrowseBtn').disabled);
   await page.locator('#epubFileInput').setInputFiles({ name: 'reader-test.epub', mimeType: 'application/epub+zip', buffer: await makeBook() });
@@ -138,7 +140,7 @@ try {
   assert.equal(await page.locator('#epubBookmarkBtn').getAttribute('aria-pressed'), 'true');
   const bookmark = await page.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(key => key.startsWith('knickknacks-epub-bookmark:')))));
   await page.locator('#epubCloseBtn').click();
-  await page.reload();
+  await reloadPage(page);
   await page.locator('.epub-recent-open').first().click();
   await page.waitForFunction(() => !document.querySelector('#epubReader').hidden && document.querySelector('#epubViewport').getAttribute('aria-busy') === 'false');
   await page.locator('#epubContentsBtn').click();
@@ -147,6 +149,7 @@ try {
   await page.locator('.epub-bookmark-open').click();
   await page.waitForFunction(() => document.querySelector('#epubBookmarkBtn').getAttribute('aria-pressed') === 'true');
   console.log('Bookmark close, reload, reopen and jump passed.');
+  await saveCoverage(page);
 } finally {
   await browser.close();
 }

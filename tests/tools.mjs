@@ -1,9 +1,11 @@
+import {startCoverage, saveCoverage, reloadPage} from './coverage.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
 const browser = await chromium.launch({channel: process.env.CHANNEL || undefined, headless: true});
 const context = await browser.newContext();
 let page = await context.newPage();
+await startCoverage(page);
 const base = process.env.BASE_URL || 'http://127.0.0.1:8080/';
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
@@ -100,7 +102,7 @@ async function checkAmounts() {
   await to.press('Enter');
   assert.match(await result.textContent(),/mismatched/);
   assert.equal(await page.locator('.history-item').count(),2);
-  await page.reload();
+  await reloadPage(page);
 }
 
 try {
@@ -164,17 +166,17 @@ try {
   await page.locator('#tM').fill('02');
   await page.locator('#timerToggle').click();
   await page.clock.runFor(1234);
-  await page.reload();
+  await reloadPage(page);
   await waitText('#timerToggle', 'Pause');
   await page.locator('#timerToggle').click();
   await waitText('#timerToggle', 'Resume');
   const savedPause = await page.evaluate(() => JSON.parse(localStorage.getItem('knickknacks-timer')));
   assert.equal(savedPause.mode, 'paused');
-  await page.reload();
+  await reloadPage(page);
   await waitText('#timerToggle', 'Resume');
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('knickknacks-timer')).remainingMs), savedPause.remainingMs);
   await page.evaluate(() => localStorage.setItem('knickknacks-timer', JSON.stringify({mode:'running', deadline:Date.now()-1000, remainingMs:1000})));
-  await page.reload();
+  await reloadPage(page);
   await waitText('#timerToggle', 'Dismiss');
   assert.match(await page.locator('#timerAlertStatus').textContent(), /Missed timer/);
   await page.locator('#timerToggle').click();
@@ -186,17 +188,19 @@ try {
   await page.locator('#alarmToggle').click();
   await waitText('#alarmToggle', 'Cancel Alarm');
   const deadline = await page.evaluate(() => JSON.parse(localStorage.getItem('knickknacks-alarm')).deadline);
-  await page.reload();
+  await reloadPage(page);
   await waitText('#alarmToggle', 'Cancel Alarm');
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('knickknacks-alarm')).deadline), deadline);
   await page.evaluate(() => localStorage.setItem('knickknacks-alarm', JSON.stringify({mode:'active', deadline:Date.now()-1000})));
-  await page.reload();
+  await reloadPage(page);
   await waitText('#alarmToggle', 'Dismiss');
   assert.match(await page.locator('#alarmAlertStatus').textContent(), /Missed alarm/);
   await page.locator('#alarmToggle').click();
 
+  await saveCoverage(page);
   await page.close();
   page = await (await browser.newContext()).newPage();
+  await startCoverage(page);
   page.on('pageerror', error => errors.push(error.message));
 
   await open('words');
@@ -223,6 +227,7 @@ try {
 
   assert.deepEqual(errors, []);
   console.log('Units, clock, stopwatch, timer, alarm and words passed.');
+  await saveCoverage(page);
 } finally {
   await browser.close();
 }
